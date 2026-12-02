@@ -352,6 +352,42 @@ std::vector<SessionMemory> past_memory(const std::string &home, size_t max = 4);
 std::string memory_note(const EyeSettings &s, bool steamvr, const GpuInfo &g,
                         const std::vector<SessionMemory> &past);
 
+// ------------------------------------------------- X4's field, fitted (field.cpp)
+// X4VR_FOV is X4's own measure: the full field is X4VR_FOV x 73.7399 degrees (the layer's
+// vr_declared_fov), 110 at the default.
+constexpr double kDefaultFov = 1.4917;
+constexpr double kFovDegrees = 73.7399;
+// X4's half-field reaches this far past the headset's widest angle, for rounding.
+constexpr double kFitMarginDeg = 0.1;
+// Less narrowing than this a side keeps X4's default exactly.
+constexpr double kFitLeastDeg = 0.5;
+// Never narrower than 80 degrees, whatever a runtime says.
+constexpr double kFitFloorFov = 1.0850;
+// What a session's log says of its headset: its name (the runtime's system name) and each eye's
+// field in degrees, left, right, up, down, as the runtime gave it at the session's start.
+struct HeadsetField {
+    std::string system;
+    float deg[2][4] = {};
+};
+bool session_field(const std::string &log, HeadsetField *out);
+// The newest sessions' that say, newest first.
+std::vector<HeadsetField> past_fields(const std::string &home, size_t max = 8);
+// Its widest angle from straight ahead, in degrees.
+double widest_deg(const HeadsetField &h);
+// X4VR_FOV for it: X4's 110 narrowed to its widest angle and kFitMarginDeg, or X4's default
+// where that narrows by less than kFitLeastDeg a side, or it needs 110 or more.
+double fitted_fov(const HeadsetField &h);
+// Whether any of them would have X4 narrower: if none, nothing needs asking the runtime.
+bool any_narrower(const std::vector<HeadsetField> &past);
+struct FovChoice {
+    double fov = kDefaultFov;
+    double widest = 0.0;
+    std::string system; // the headset it was fitted from; "" = none seen, X4's default
+};
+// For the headset named `system`, from the newest of `past` that's the same one.
+FovChoice choose_fov(const std::vector<HeadsetField> &past, const std::string &system);
+double fov_degrees(double fov);
+
 // -------------------------------------------------- install, uninstall and run
 // The one given, then X4VR_GAME, then the profile's, else the best one discovered.
 // *found says whether the result names a program (it may still be the Windows

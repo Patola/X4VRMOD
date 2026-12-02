@@ -5873,6 +5873,16 @@ def main(path):
             # Take 461: X4's own before play, the runtime's for all of it.
             fails.append("X4VR_DECLARE_FIELD=ab and the fields never alternated in play: X4's own "
                          "only before the first latch, so there was nothing to compare")
+    # X4's field fitted to the headset by the launcher (launcher/core/field.cpp, 2026-12-02):
+    # it must still cover the headset's, or SteamVR gets X4's field declared again (issue #3).
+    fit = re.search(r"\bX4VR_FOV_FITTED=([\d.]+)", run or "")
+    if fit:
+        fv = re.search(r"\bX4VR_FOV=([\d.]+)", run or "")
+        print(f"field   X4's field fitted to the headset (widest {fit.group(1)} deg): "
+              + (f"X4VR_FOV={fv.group(1)}, {float(fv.group(1)) * 73.7399:.1f} deg" if fv else "?"))
+        if "declfield: the runtime's own field reaches past X4's" in text:
+            fails.append("X4's field was fitted to a headset and this one's reaches past it: "
+                         "fitted to another headset, or to a field the runtime changed since")
     ep = re.search(r"xr: the runtime's eyes — ([\d.]+) deg between their orientations \((.*?)\); from "
                    r"the middle, in eye 0's axes: eye 0 at \(([-+\d.]+), ([-+\d.]+), ([-+\d.]+)\) mm, "
                    r"eye 1 at \(([-+\d.]+), ([-+\d.]+), ([-+\d.]+)\) mm", text)

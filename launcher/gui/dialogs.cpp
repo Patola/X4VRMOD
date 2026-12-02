@@ -402,29 +402,62 @@ void AdvancedDialog::choiceChanged(size_t i, int at) {
     m_syncing = false;
 }
 
-AdvancedDialog::AdvancedDialog(const Profile &profile, QWidget *parent)
+// What the field of view is when it's off: fitted to the headset (core/field.cpp).
+static QString fov_auto_text(const std::string &headset, const FovChoice &c) {
+    const QString deg = QString::number(fov_degrees(c.fov), 'f', 1);
+    if (headset.empty())
+        return qtr("Off: fitted to your headset, from its last session, where it's narrower "
+                   "than X4's 110 degrees.");
+    if (c.system.empty())
+        return qtr("Off: X4's 110 degrees for now. After a session with the %1, fitted to it "
+                   "if it's narrower.")
+            .arg(q(headset));
+    if (c.fov == kDefaultFov)
+        return qtr("Off: X4's 110 degrees, all of which the %1 shows.").arg(q(headset));
+    return qtr("Off: %1 degrees, fitted to the %2 from its last session, instead of X4's 110: "
+               "the same eye resolution, sharper.")
+        .arg(deg, q(headset));
+}
+
+AdvancedDialog::AdvancedDialog(const Profile &profile, QWidget *parent, const std::string &headset,
+                               const std::vector<HeadsetField> &fields)
     : QDialog(parent), m_fov(new QDoubleSpinBox(this)),
       m_fovSet(new QCheckBox(qtr("Field of view"), this)), m_env(new QPlainTextEdit(this)) {
     setWindowTitle(qtr("Advanced"));
     setMinimumWidth(520);
     auto *box = new QVBoxLayout(this);
     auto *fovRow = new QHBoxLayout;
+    const FovChoice fit = choose_fov(fields, headset);
+    m_fovAuto = fit.fov;
     m_fov->setRange(0.5, 2.5);
     m_fov->setDecimals(4);
     m_fov->setSingleStep(0.01);
-    m_fov->setSuffix(" " + qtr("radians"));
     m_fov->setObjectName("fov");
+    m_fovSet->setObjectName("fov-set");
+    // X4's own measure, not an angle: the degrees beside it say what it draws.
+    auto *fovDeg = new QLabel(this);
+    fovDeg->setObjectName("fov-degrees");
+    connect(m_fov, qOverload<double>(&QDoubleSpinBox::valueChanged), fovDeg, [fovDeg](double v) {
+        fovDeg->setText(qtr("%1 degrees").arg(QString::number(fov_degrees(v), 'f', 1)));
+    });
     const std::string f = profile.get("fov");
     m_fovSet->setChecked(!f.empty());
-    m_fov->setValue(f.empty() ? 1.4917 : atof(f.c_str()));
+    m_fov->setValue(f.empty() ? m_fovAuto : atof(f.c_str()));
+    fovDeg->setText(qtr("%1 degrees").arg(QString::number(fov_degrees(m_fov->value()), 'f', 1)));
     m_fov->setEnabled(!f.empty());
-    connect(m_fovSet, &QCheckBox::toggled, m_fov, &QWidget::setEnabled);
+    connect(m_fovSet, &QCheckBox::toggled, this, [this](bool on) {
+        m_fov->setEnabled(on);
+        if (!on)
+            m_fov->setValue(m_fovAuto);
+    });
     fovRow->addWidget(m_fovSet);
     fovRow->addWidget(m_fov, 1);
+    fovRow->addWidget(fovDeg);
     box->addLayout(fovRow);
-    auto *fovWhy = new QLabel(qtr("Leave it off unless you know you need it: the mod's default "
-                                  "suits the headsets it was tried with."),
+    auto *fovWhy = new QLabel(fov_auto_text(headset, fit) + " " +
+                                  qtr("On: this one, which a bug report may ask for."),
                               this);
+    fovWhy->setObjectName("fov-why");
     fovWhy->setWordWrap(true);
     box->addWidget(fovWhy);
     box->addSpacing(8);

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: x4vrmod\n"
 "Report-Msgid-Bugs-To: https://github.com/Patola/X4VRMOD/issues\n"
-"POT-Creation-Date: 2026-11-27 05:38+0100\n"
+"POT-Creation-Date: 2026-12-02 17:15+0100\n"
 "PO-Revision-Date: 2026-11-08 17:00+0100\n"
 "Last-Translator: first draft, to be reviewed\n"
 "Language-Team: none\n"
@@ -699,6 +699,11 @@ msgstr "%1 (Standard)"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
+msgid "%1 degrees"
+msgstr "%1 Grad"
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
 msgid "%1, %2 MB"
 msgstr "%1, %2 MB"
 
@@ -828,15 +833,6 @@ msgstr "Startoptionen"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
-msgid ""
-"Leave it off unless you know you need it: the mod's default suits the "
-"headsets it was tried with."
-msgstr ""
-"Lass es aus, solange du nicht weißt, dass du es brauchst: Der Standard der "
-"Mod passt zu den Headsets, mit denen sie ausprobiert wurde."
-
-#: launcher/gui/dialogs.cpp
-#, qt-format
 msgid "Loading panel in the headset"
 msgstr "Ladefenster im Headset"
 
@@ -869,6 +865,43 @@ msgstr "Nicht im Format NAME=value: %1"
 #, qt-format
 msgid "Nothing of the mod's is installed."
 msgstr "Von der Mod ist nichts installiert."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid ""
+"Off: %1 degrees, fitted to the %2 from its last session, instead of X4's "
+"110: the same eye resolution, sharper."
+msgstr ""
+"Aus: %1 Grad statt der 110 von X4, angepasst an das Headset „%2“ aus seiner "
+"letzten Sitzung: gleiche Auflösung pro Auge, schärfer."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid ""
+"Off: X4's 110 degrees for now. After a session with the %1, fitted to it if "
+"it's narrower."
+msgstr ""
+"Aus: vorerst die 110 Grad von X4. Nach einer Sitzung mit dem Headset „%1“ "
+"daran angepasst, falls es schmaler ist."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid "Off: X4's 110 degrees, all of which the %1 shows."
+msgstr "Aus: die 110 Grad von X4, die das Headset „%1“ ganz zeigt."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid ""
+"Off: fitted to your headset, from its last session, where it's narrower than "
+"X4's 110 degrees."
+msgstr ""
+"Aus: an dein Headset angepasst, aus seiner letzten Sitzung, wenn es schmaler "
+"als die 110 Grad von X4 ist."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid "On: this one, which a bug report may ask for."
+msgstr "An: dieser Wert, falls ein Fehlerbericht danach fragt."
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
@@ -972,11 +1005,6 @@ msgstr "nur Maus und Tasten drehen sie"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
-msgid "radians"
-msgstr "Radiant"
-
-#: launcher/gui/dialogs.cpp
-#, qt-format
 msgid "shown while X4 starts"
 msgstr "angezeigt, während X4 startet"
 
@@ -988,7 +1016,8 @@ msgstr "das Sitz-Vorne des Headsets, das sein Neuzentrieren verschiebt"
 #: launcher/gui/dialogs.cpp
 #, qt-format
 msgid "the mod's own clouds, fixed in space, which drift and change shape"
-msgstr "die eigenen Wolken des Mods, fest im Raum, die treiben und ihre Form ändern"
+msgstr ""
+"die eigenen Wolken des Mods, fest im Raum, die treiben und ihre Form ändern"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format

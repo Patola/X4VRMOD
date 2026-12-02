@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: x4vrmod\n"
 "Report-Msgid-Bugs-To: https://github.com/Patola/X4VRMOD/issues\n"
-"POT-Creation-Date: 2026-11-27 05:38+0100\n"
+"POT-Creation-Date: 2026-12-02 17:15+0100\n"
 "PO-Revision-Date: 2026-11-08 17:00+0100\n"
 "Last-Translator: first draft, to be reviewed\n"
 "Language-Team: none\n"
@@ -695,6 +695,11 @@ msgstr "%1 (по умолчанию)"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
+msgid "%1 degrees"
+msgstr "%1 градуса"
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
 msgid "%1, %2 MB"
 msgstr "%1, %2 МБ"
 
@@ -825,15 +830,6 @@ msgstr "Параметры запуска"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
-msgid ""
-"Leave it off unless you know you need it: the mod's default suits the "
-"headsets it was tried with."
-msgstr ""
-"Не включайте, если не уверены, что это нужно: значение мода по умолчанию "
-"подходит для шлемов, на которых его пробовали."
-
-#: launcher/gui/dialogs.cpp
-#, qt-format
 msgid "Loading panel in the headset"
 msgstr "Панель загрузки в шлеме"
 
@@ -866,6 +862,42 @@ msgstr "Не в формате NAME=value: %1"
 #, qt-format
 msgid "Nothing of the mod's is installed."
 msgstr "Ничего из мода не установлено."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid ""
+"Off: %1 degrees, fitted to the %2 from its last session, instead of X4's "
+"110: the same eye resolution, sharper."
+msgstr ""
+"Выкл.: %1 градуса вместо 110 у X4, по шлему «%2» из его последнего сеанса: "
+"то же разрешение на глаз, но чётче."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid ""
+"Off: X4's 110 degrees for now. After a session with the %1, fitted to it if "
+"it's narrower."
+msgstr ""
+"Выкл.: пока 110 градусов X4. После сеанса со шлемом «%1» — по нему, если он "
+"уже."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid "Off: X4's 110 degrees, all of which the %1 shows."
+msgstr "Выкл.: 110 градусов X4, которые шлем «%1» показывает целиком."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid ""
+"Off: fitted to your headset, from its last session, where it's narrower than "
+"X4's 110 degrees."
+msgstr ""
+"Выкл.: по вашему шлему из его последнего сеанса, если он уже 110 градусов X4."
+
+#: launcher/gui/dialogs.cpp
+#, qt-format
+msgid "On: this one, which a bug report may ask for."
+msgstr "Вкл.: это значение, если его попросят в отчёте об ошибке."
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
@@ -967,11 +999,6 @@ msgstr "поворачивают только мышь и клавиши"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format
-msgid "radians"
-msgstr "рад"
-
-#: launcher/gui/dialogs.cpp
-#, qt-format
 msgid "shown while X4 starts"
 msgstr "показывается, пока X4 запускается"
 
@@ -983,7 +1010,8 @@ msgstr "«вперёд» шлема в положении сидя, его сд�
 #: launcher/gui/dialogs.cpp
 #, qt-format
 msgid "the mod's own clouds, fixed in space, which drift and change shape"
-msgstr "собственные облака мода, неподвижные в пространстве, дрейфуют и меняют форму"
+msgstr ""
+"собственные облака мода, неподвижные в пространстве, дрейфуют и меняют форму"
 
 #: launcher/gui/dialogs.cpp
 #, qt-format

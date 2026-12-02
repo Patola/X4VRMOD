@@ -58,6 +58,8 @@ for s in census-scorer config-fork content-fork deploy-extensions dither-scorer 
 done
 # On the machine's own GPU, against Monado's null compositor: skips without monado-service.
 run xr-exit timeout 300 bash tests/run-xr-exit.sh
+# X4's field fitted to the headset, through `x4vrmod run`; its last part wants Monado too.
+run launcher-fit timeout 300 bash tests/run-launcher-fit.sh
 
 lvp=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1)
 if [ -n "$lvp" ]; then

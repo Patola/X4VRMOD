@@ -31,6 +31,7 @@
 #include "../injector/x4vr_menus.hpp"
 #include "../injector/x4vr_ngx.hpp"
 #include "../injector/x4vr_uimouse.hpp"
+#include "../common/x4vr_field.hpp"
 #include "x4vr_launcher.hpp"
 
 using namespace x4vr::launcher;
@@ -1546,6 +1547,111 @@ static void test_closed_process() {
     check(!monado_is_running(), "closed process: ...and once it's gone, it isn't");
 }
 
+// X4's field fitted to the headset (core/field.cpp): the fields as the layer logged them.
+static std::string field_log(const char *system, const char *fov) {
+    return std::string("[  217.3] layer   xr: runtime \"Whatever 'v1'\" 1.0.0, instance at api 1.0\n"
+                       "[  217.3] layer   xr: system \"") +
+           system + "\" \xe2\x80\x94 max swapchain 8192x8192, 16 layer(s), orientation=1 position=1\n" +
+           "[  217.6] layer   vr fov: runtime reports " + fov +
+           " deg \xe2\x80\x94 latched as the off-axis target for this run\n";
+}
+static void test_field() {
+    struct Seen {
+        const char *who, *system, *fov;
+        double want; // X4VR_FOV; kDefaultFov = unchanged
+    };
+    const Seen seen[] = {
+        {"Quest 3 through WiVRn (502 sessions)", "Meta Quest 3 on WiVRn",
+         "eye0 l=-54.00 r=40.00 u=44.00 d=-55.00, eye1 l=-40.00 r=54.00 u=44.00 d=-55.00",
+         kDefaultFov},
+        {"Quest 3 through Steam Link (take 499)", "SteamVR/OpenXR : oculus",
+         "eye0 l=-54.00 r=40.00 u=44.00 d=-55.00, eye1 l=-40.00 r=54.00 u=44.00 d=-55.00",
+         kDefaultFov},
+        {"Steam Frame through SteamVR (take 498)", "SteamVR/OpenXR : cv",
+         "eye0 l=-59.08 r=50.48 u=49.84 d=-59.74, eye1 l=-50.38 r=59.08 u=49.95 d=-59.48",
+         kDefaultFov},
+        {"Steam Frame through WiVRn", "SteamVR/OpenXR : cv on WiVRn",
+         "eye0 l=-58.98 r=50.46 u=49.10 d=-60.35, eye1 l=-50.49 r=58.98 u=49.73 d=-59.73",
+         kDefaultFov},
+        {"Reverb G2 through SteamVR (issue #3)",
+         "SteamVR/OpenXR : Windows Mixed Reality (holographic)",
+         "eye0 l=-52.67 r=41.47 u=46.32 d=-46.28, eye1 l=-41.47 r=52.67 u=46.32 d=-46.28", 1.4313},
+        {"Reverb G2 through Monado (issue #4)", "Monado: HP Reverb Virtual Reality Headset G2",
+         "eye0 l=-51.46 r=41.76 u=46.41 d=-46.35, eye1 l=-41.62 r=51.57 u=46.62 d=-46.04", 1.4015},
+        {"Quest 2 through WiVRn (issue #4)", "Oculus Quest2 on WiVRn",
+         "eye0 l=-43.00 r=45.00 u=48.00 d=-50.00, eye1 l=-45.00 r=43.00 u=48.00 d=-50.00", 1.3589},
+    };
+    std::vector<HeadsetField> mains, all;
+    for (const Seen &x : seen) {
+        HeadsetField h;
+        const bool ok = session_field(field_log(x.system, x.fov), &h);
+        check(ok && h.system == x.system, std::string("field: read from a log, ") + x.who);
+        if (!ok)
+            continue;
+        const double f = fitted_fov(h);
+        char got[64];
+        snprintf(got, sizeof got, " (%.4f, %.1f deg)", f, fov_degrees(f));
+        if (x.want == kDefaultFov)
+            check(f == kDefaultFov, std::string("...X4's 110 exactly: ") + x.who + got);
+        else
+            check(std::fabs(f - x.want) < 5e-5, std::string("...narrowed: ") + x.who + got);
+        // Its field inside X4's, both eyes, so SteamVR still gets its own declared (issue #3).
+        const float half = (float)(fov_degrees(f) * 0.5 * 0.01745329251994330);
+        bool covered = true;
+        for (int e = 0; e < 2; e++) {
+            float v[4];
+            for (int i = 0; i < 4; i++)
+                v[i] = h.deg[e][i] * 0.01745329251994330f;
+            covered = covered && x4vr::field_rect(half, 2816, 2816, v).ok;
+        }
+        if (x.want != kDefaultFov)
+            check(covered, std::string("...and its field still inside X4's: ") + x.who);
+        (x.want == kDefaultFov ? mains : all).push_back(h);
+    }
+    check(!any_narrower(mains), "field: Patola's headsets and the Frame: nothing to ask the runtime");
+    for (const HeadsetField &h : mains)
+        all.push_back(h);
+    check(any_narrower(all), "...one narrower among them: the runtime is asked which it is");
+    FovChoice c = choose_fov(all, "Oculus Quest2 on WiVRn");
+    check(c.system == "Oculus Quest2 on WiVRn" && std::fabs(c.fov - 1.3589) < 5e-5 &&
+              std::fabs(c.widest - 50.0) < 1e-3,
+          "field: the headset named gets its own");
+    c = choose_fov(all, "Meta Quest 3 on WiVRn");
+    check(c.system == "Meta Quest 3 on WiVRn" && c.fov == kDefaultFov,
+          "...a Quest 3 after a Quest 2 is back at 110");
+    c = choose_fov(all, "Valve Index");
+    check(c.system.empty() && c.fov == kDefaultFov, "...one never seen: 110, until its first session");
+    check(choose_fov(all, "").system.empty(), "...no name: 110");
+    // The newest session of a headset wins.
+    HeadsetField older, newer;
+    session_field(field_log("X", "eye0 l=-45.00 r=40.00 u=40.00 d=-45.00, eye1 l=-40.00 r=45.00 u=40.00 d=-45.00"), &newer);
+    session_field(field_log("X", "eye0 l=-50.00 r=40.00 u=40.00 d=-45.00, eye1 l=-40.00 r=50.00 u=40.00 d=-45.00"), &older);
+    check(std::fabs(choose_fov({newer, older}, "X").widest - 45.0) < 1e-3, "...its newest session's");
+    // Less than half a degree a side isn't worth a change; past it, it is.
+    HeadsetField near, past;
+    session_field(field_log("N", "eye0 l=-54.60 r=40.00 u=44.00 d=-54.60, eye1 l=-40.00 r=54.60 u=44.00 d=-54.60"), &near);
+    session_field(field_log("P", "eye0 l=-54.30 r=40.00 u=44.00 d=-54.30, eye1 l=-40.00 r=54.30 u=44.00 d=-54.30"), &past);
+    check(fitted_fov(near) == kDefaultFov && fitted_fov(past) < kDefaultFov,
+          "field: 0.4 degree narrower keeps 110, 0.7 narrows");
+    HeadsetField tiny;
+    session_field(field_log("T", "eye0 l=-10.00 r=10.00 u=10.00 d=-10.00, eye1 l=-10.00 r=10.00 u=10.00 d=-10.00"), &tiny);
+    check(fitted_fov(tiny) == kFitFloorFov, "...and never under 80 degrees, whatever a runtime says");
+    HeadsetField h;
+    check(!session_field("[ 1.0] layer   nothing of the sort\n", &h), "field: a log without it says nothing");
+    check(!session_field(field_log("S", "eye0 l=-40.00 r=40.00 u=40.00 d=-40.00").substr(0, 120), &h),
+          "...nor one with the name and no field");
+    check(!session_field(field_log("S", "eye0 l=40.00 r=-40.00 u=40.00 d=-40.00, eye1 l=-40.00 r=40.00 u=40.00 d=-40.00"), &h),
+          "...nor a field inside out");
+    check(!session_field(field_log("S", "eye0 l=-95.00 r=40.00 u=40.00 d=-40.00, eye1 l=-40.00 r=40.00 u=40.00 d=-40.00"), &h),
+          "...nor one past 89 degrees");
+    // The first of each line: the session's start, not a later headset.
+    check(session_field(field_log("First", "eye0 l=-45.00 r=40.00 u=40.00 d=-45.00, eye1 l=-40.00 r=45.00 u=40.00 d=-45.00") +
+                            field_log("Second", "eye0 l=-55.00 r=40.00 u=40.00 d=-55.00, eye1 l=-40.00 r=55.00 u=40.00 d=-55.00"),
+                        &h) &&
+              h.system == "First" && std::fabs(widest_deg(h) - 45.0) < 1e-3,
+          "...and the first of each, the session's start");
+}
+
 int main() {
     char tmpl[] = "/tmp/x4vrmod-test-XXXXXX";
     if (!mkdtemp(tmpl)) {
@@ -1574,6 +1680,7 @@ int main() {
     test_child_env();
     test_offered();
     test_memory();
+    test_field();
     test_menu_entry();
     test_scrub();
     test_log_excerpt();

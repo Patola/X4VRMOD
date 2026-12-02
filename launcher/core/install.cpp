@@ -447,6 +447,37 @@ static const char kFlatpakSteam[] =
     "this X4 is Steam's Flatpak copy, which the mod doesn't support: it can't reach into that "
     "sandbox. Use Steam from your distribution's packages, or a GOG copy.";
 
+// X4's field fitted to the headset (field.cpp), unless one is set: in the environment, or in
+// Advanced (the profile's, already in the environment). The runtime is asked which headset
+// it has only when an earlier session saw one narrower than X4's 110, so a player whose
+// headsets all need 110 or more starts exactly as before. X4VR_FOV_FITTED, the headset's
+// widest angle, says so in the session's run line (a number: the line is copied as a command).
+static void fit_field(const std::string &home) {
+    const auto is = [](const char *name, const char *value) {
+        const char *e = getenv(name);
+        return e && !strcmp(e, value);
+    };
+    // Not with no headset, nor in a replay of an old take's line without the defaults.
+    if (getenv("X4VR_FOV") || is("X4VR_VR", "0") || is("X4VR_DEFAULTS", "0"))
+        return;
+    const std::vector<HeadsetField> past = past_fields(home);
+    if (!any_narrower(past))
+        return;
+    const XrProbe p = xr_probe_child(10000);
+    if (p.status != XrStatus::Ready)
+        return;
+    const FovChoice c = choose_fov(past, p.system);
+    if (c.system.empty() || c.fov == kDefaultFov)
+        return;
+    char v[32], w[32];
+    snprintf(v, sizeof v, "%.4f", c.fov);
+    snprintf(w, sizeof w, "%.2f", c.widest);
+    setenv("X4VR_FOV", v, 1);
+    setenv("X4VR_FOV_FITTED", w, 1);
+    fprintf(stderr, "x4vrmod: X4's field of view fitted to the %s: %.1f degrees (X4VR_FOV=%s)\n",
+            c.system.c_str(), fov_degrees(c.fov), v);
+}
+
 int run_mod(const std::string &home, const std::string &game,
             const std::vector<std::string> &command) {
     // Started in a Flatpak sandbox, as Steam's Flatpak would by a copied path: nothing of
@@ -526,6 +557,7 @@ int run_mod(const std::string &home, const std::string &game,
         if (rt.fallback)
             setenv("XR_RUNTIME_JSON", rt.path.c_str(), 0);
     }
+    fit_field(home);
 
     std::vector<char *> argv;
     argv.push_back(const_cast<char *>(l.launch_script.c_str()));

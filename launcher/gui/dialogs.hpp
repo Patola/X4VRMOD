@@ -73,13 +73,17 @@ private:
 
 class AdvancedDialog : public QDialog {
 public:
-    AdvancedDialog(const Profile &profile, QWidget *parent);
+    // `headset`: the system name the VR runtime last gave, or ""; `fields`: what earlier
+    // sessions' headsets showed (past_fields), for what the field of view is when it's off.
+    AdvancedDialog(const Profile &profile, QWidget *parent, const std::string &headset = "",
+                   const std::vector<HeadsetField> &fields = {});
     // Applies to `p`, returning "" or what was wrong; `p` is unchanged on an error.
     QString apply(Profile &p) const;
 
 private:
     QDoubleSpinBox *m_fov;
     QCheckBox *m_fovSet;
+    double m_fovAuto = kDefaultFov;
     QPlainTextEdit *m_env;
     // The choices above the field, one per variable in its table (dialogs.cpp,
     // kChoices): each writes or removes its line there.

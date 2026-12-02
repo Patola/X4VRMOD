@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -546,6 +547,58 @@ static void test_launch_options(const std::string &help) {
     check(t && t->text() == "x4vrmod run", "the terminal line is shown");
 }
 
+// The field of view off: fitted to the headset from its last session (core/field.cpp).
+static void test_advanced_field() {
+    HeadsetField g2;
+    g2.system = "SteamVR/OpenXR : Windows Mixed Reality (holographic)";
+    const float v[2][4] = {{-52.67f, 41.47f, 46.32f, -46.28f}, {-41.47f, 52.67f, 46.32f, -46.28f}};
+    memcpy(g2.deg, v, sizeof v);
+    Profile r;
+    gui::AdvancedDialog a(r, nullptr, g2.system, {g2});
+    auto *fov = a.findChild<QDoubleSpinBox *>("fov");
+    auto *set = a.findChild<QCheckBox *>("fov-set");
+    auto *deg = a.findChild<QLabel *>("fov-degrees");
+    auto *why = a.findChild<QLabel *>("fov-why");
+    check(fov && set && deg && why, "advanced: the field of view's box, switch, degrees and note");
+    if (!fov || !set || !deg || !why)
+        return;
+    check(!set->isChecked() && !fov->isEnabled() && std::abs(fov->value() - 1.4313) < 1e-4,
+          "...off, it shows the field fitted to the headset");
+    check(deg->text().contains("105.5"), "...in degrees beside it: " + deg->text().toStdString());
+    check(why->text().contains("105.5") && why->text().contains("Windows Mixed Reality"),
+          "...and says so, naming the headset");
+    check(a.apply(r).isEmpty() && r.get("fov").empty(), "...off stores none: it's fitted at each launch");
+    set->setChecked(true);
+    fov->setValue(1.80);
+    check(deg->text().contains("132.7"), "on: the degrees follow the value");
+    check(a.apply(r).isEmpty() && r.get("fov") == "1.8000", "...and it's stored, overriding the fit");
+    set->setChecked(false);
+    check(std::abs(fov->value() - 1.4313) < 1e-4, "off again: back to the fitted one");
+
+    Profile q;
+    gui::AdvancedDialog b(q, nullptr, "Meta Quest 3 on WiVRn", {g2});
+    auto *fov2 = b.findChild<QDoubleSpinBox *>("fov");
+    auto *why2 = b.findChild<QLabel *>("fov-why");
+    check(fov2 && fov2->value() == 1.4917 && why2 && why2->text().contains("for now"),
+          "a headset with no session yet: X4's 110, for now");
+    HeadsetField q3;
+    q3.system = "Meta Quest 3 on WiVRn";
+    const float w[2][4] = {{-54.f, 40.f, 44.f, -55.f}, {-40.f, 54.f, 44.f, -55.f}};
+    memcpy(q3.deg, w, sizeof w);
+    gui::AdvancedDialog c(q, nullptr, q3.system, {q3, g2});
+    auto *why3 = c.findChild<QLabel *>("fov-why");
+    auto *fov3 = c.findChild<QDoubleSpinBox *>("fov");
+    check(fov3 && fov3->value() == 1.4917 && why3 && why3->text().contains("all of which"),
+          "the Quest 3, which shows all of X4's 110: that, as before");
+    Profile p;
+    p.values["fov"] = "1.80";
+    gui::AdvancedDialog d(p, nullptr, g2.system, {g2});
+    auto *fov4 = d.findChild<QDoubleSpinBox *>("fov");
+    auto *set4 = d.findChild<QCheckBox *>("fov-set");
+    check(fov4 && set4 && set4->isChecked() && fov4->value() == 1.80,
+          "a field of view set by hand stays the player's");
+}
+
 static void test_advanced() {
     Profile p;
     p.values["env.X4VR_FOO"] = "1";
@@ -1025,6 +1078,7 @@ int main(int argc, char **argv) {
     test_report(home, shots);
     test_launch_options(layout.help_dir);
     test_advanced();
+    test_advanced_field();
     test_help(layout.help_dir);
     if (lang.empty()) {
         test_languages_fit(home, layout);

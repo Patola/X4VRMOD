@@ -728,11 +728,14 @@ void Window::requestChecks(bool forceVr) {
                 card = *g;
         }
         std::vector<SessionMemory> past;
-        if (askPast)
+        std::vector<HeadsetField> fields;
+        if (askPast) {
             past = past_memory(o.home);
+            fields = past_fields(o.home);
+        }
         QMetaObject::invokeMethod(
             this,
-            [this, rows, xr, ask, skipGpu, card, past, askPast, path = rt.path,
+            [this, rows, xr, ask, skipGpu, card, past, fields, askPast, path = rt.path,
              steamvr = rt.steamvr, up] {
                 const std::string noted = eyeNote();
                 m_runtimePath = path;
@@ -746,8 +749,12 @@ void Window::requestChecks(bool forceVr) {
                 m_headsetAsks = asks;
                 m_checksDone++;
                 applyChecks(rows, !ask, skipGpu);
-                if (askPast)
+                if (askPast) {
                     m_past = past;
+                    m_fields = fields;
+                }
+                if (ask && xr.status == XrStatus::Ready)
+                    m_headsetSystem = xr.system;
                 if (card.budget_mb)
                     cardMemory(card);
                 if (steamvrChanged || asksChanged || eyeNote() != noted) {
@@ -1132,7 +1139,7 @@ void Window::launchOptions() {
 }
 
 void Window::advanced() {
-    AdvancedDialog d(m_profile, this);
+    AdvancedDialog d(m_profile, this, m_headsetSystem, m_fields);
     while (d.exec() == QDialog::Accepted) {
         const QString err = d.apply(m_profile);
         if (err.isEmpty()) {

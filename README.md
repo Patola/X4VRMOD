@@ -106,7 +106,11 @@ player choices, each with its values listed and explained in the help:
 | Head tracking in the external views (F2, F3, F4) | `X4VR_HEADLOOK_EXTERNAL` | turning your head turns the view · the views stay where X4 points them |
 | Nebulae | `X4VR_NEBULA` | the mod's volumetric clouds · X4's own (`vanilla`) |
 
-It also has the field of view, and a box for extra environment variables.
+It also has the field of view, and a box for extra environment variables. X4 draws 110 degrees
+unless you set a field of view there. On a headset narrower than that (a Quest 2, a Reverb G2),
+from its second session on, the launcher fits X4's field to the headset's, so the same eye
+resolution is sharper: a fifth on a Quest 2, a tenth on a G2. A Quest 3 or a Steam Frame shows
+all of X4's 110 degrees or more, and keeps them.
 
 **Nebulae and X4's Volumetric Fog setting.** With the mod's clouds, X4's Volumetric Fog Off means
 no nebula clouds at all (X4's are removed too); Low, Medium and High mean the mod's clouds, which
