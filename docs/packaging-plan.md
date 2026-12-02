@@ -159,8 +159,10 @@ binary is missing.
   read-backs, and a reader for the checks that shows this build's bytes in Steam's terms,
   each address inside an instruction put back only if it points at the same thing. So the
   checks didn't change and are as strict as ever: any real difference still turns that
-  feature off. It found 44 blocks on GOG's build in about 4 ms, and on Steam's it does
-  nothing at all.
+  feature off. It found 44 blocks on GOG's build in about 4 ms, and on Steam's build of the
+  day it did nothing at all. Steam's own hotfix of 2026-12-02 (build 27093066) moved the code
+  too, and the same table found all 49 blocks: nothing needed changing (docs/x4-quirks.md,
+  "Steam's hotfix of 2026-12-02").
   * **The table is generated** by `tools/make_reloc_table.py`, from what the checks really
     read (`x4vr_record_reads`) and the addresses in the sources. It holds short signatures,
     like the checks' own bytes.

@@ -29977,6 +29977,25 @@ Traps it left in the code:
 * X4's four cascade reads share a page on Steam's and needn't elsewhere, so `retarget` takes any
   number of pages.
 
+## Steam's hotfix of 2026-12-02 is Steam's, moved too
+
+Build 27093066 (was 23660954; `version.dat` still 900) added a privacy-policy popup to the start
+menu: `gameoptions.lua` in `08.cat`, the texts in `09.cat`, and two new exports in the binary,
+`IsPrivacyPolicyChanged` and `ResetPrivacyPolicyChanged`, the only change to its 28,644. The file
+is the same size, 60,459,280 bytes, and 34.8 MB of it differs: the code moved. The shader
+catalogs (`01` to `07`) and the DLCs didn't change.
+
+Measured as for GOG, against the old build (the laptop's, not yet updated): the checks read 92
+places, 1599 bytes; all match but for 58 addresses inside instructions, each pointing at the
+same thing. `make_reloc_table.py` says 0 problems. The committed table, made against GOG, needs
+no change: at start-up it found all 49 blocks of the new build (take 500's log), every feature's
+check passes through it, and `x4vrmod probe x4` says all 10 match. Run against GOG again, the
+tool writes the committed table byte for byte; against the new build it would cut the blocks
+differently, since that build moved its code by other offsets than GOG's did.
+
+So a hotfix is no longer the end of the mod on Steam, and this one needed nothing. To check the
+next: the injector's `reloc:` line, `x4vrmod probe x4`, and the tool against the previous build.
+
 **X4's loading screen** is `assets/textures/ui/loadingscreens/x4_<shape>.jpg`, one per screen
 shape, and the last extension in load order wins, as Timelines' art beats the base game's, **but
 only among Egosoft's**: the picker's call asks the lookup to skip any extension whose record has
