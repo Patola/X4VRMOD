@@ -1483,3 +1483,23 @@ laptop's first attempt crashed on its way out after gamescope stopped; 1.0.0 add
 ```
 X4VR_TAKE=497 X4VR_LOG=/tmp/x4vr-take497.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Takes 498 (desktop: Steam Frame through SteamVR), 499 (Quest 3 through Steam Link) and 500
+(Quest 3 through WiVRn), 2816, no upscaler (2026-12-02):** the checks for issue #3's fix and the
+fitted field. 498 and 499 ran 1a975c7's change (built before its commit, hence
+`d9ad805-dirty`) with `X4VR_DECLARE_FIELD=ab`, X4's field widened until it covered the headset's
+(1.80, 133 degrees, on the Frame; 1.55, 114, on the Quest), each recentre switching between X4's
+own field and the headset's: no difference seen at any recentre, and no double vision, even with
+X4's field wider than the Frame's on every side. So SteamVR's streaming path honours the field
+it's given, and the G2's double vision belongs to SteamVR's own direct mode (or its Oasis
+driver). 499's ghosting in the map followed the map's frame rate, 25 to 42 new pictures a second
+under both fields. 500 ran 7788ef7's code (built as `1a975c7-dirty`) with X4 narrowed by hand to
+105.5 degrees, what the fit gives a G2 through SteamVR: no artefact anywhere, 86 fps in play, the
+cursor over the whole eye, 13 external views, 22 menus, lean, the clouds (the Quest 3 itself is
+never narrowed: it shows all of X4's 110). All three PASS.
+
+```
+XR_RUNTIME_JSON=/home/patola/.local/share/Steam/steamapps/common/SteamVR/steamxr_linux64.json X4VR_TAKE=498 X4VR_LOG=/tmp/x4vr-take498.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_FOV=1.80 X4VR_DECLARE_FIELD=ab build/launcher/x4vrmod run
+XR_RUNTIME_JSON=/home/patola/.local/share/Steam/steamapps/common/SteamVR/steamxr_linux64.json X4VR_TAKE=499 X4VR_LOG=/tmp/x4vr-take499.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_FOV=1.55 X4VR_DECLARE_FIELD=ab build/launcher/x4vrmod run
+X4VR_TAKE=500 X4VR_LOG=/tmp/x4vr-take500.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_FOV=1.4313 build/launcher/x4vrmod run
+```
