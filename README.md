@@ -26,7 +26,7 @@ Unofficial, not affiliated with Egosoft, open source (GPL-3.0): https://github.c
 
 * **True stereo from the engine.** Both eyes come from the same frame and the same game state, so there's no ghosting from eyes drawn a frame apart and no depth guessing. Shadows, nebulae and ship interiors hold up in stereo.
 * **6DOF head tracking.** Look around and lean in the cockpit; on foot your head looks while the mouse turns your body. It drives X4's own free-look camera, so hovering over and clicking things in the world still works. The eye distance follows your headset's IPD setting as you change it.
-* **Volumetric nebulae, fixed in space.** X4 draws its nebula clouds as flat pictures that keep facing its camera, and in VR the camera follows your head, so they turned with it. The mod draws its own clouds there instead: in depth and fixed in space, so you fly and strafe through them, and they drift and slowly change shape. X4's Volumetric Fog setting still applies (Off means no clouds at all, for the most speed and the clearest view), and the launcher's Advanced can bring back X4's own clouds (**Nebulae: vanilla**). They take about 0.4 ms of the graphics card's time a frame on an RX 7900 XTX.
+* **Volumetric nebulae, fixed in space.** X4 draws its nebula clouds as flat pictures that keep facing its camera, and in VR the camera follows your head, so they turned with it. The mod draws its own clouds there instead: in depth and fixed in space, so you fly and strafe through them, and they drift and slowly change shape. X4's Volumetric Fog setting sets their detail: High is the sharpest, Medium and Low draw them in fewer, wider rays for less of the graphics card's time, and Off means no clouds at all. The launcher's Advanced can also bring back X4's own clouds (**Nebulae: vanilla**). At High they take about 0.4 ms of the graphics card's time a frame on an RX 7900 XTX.
 * **The whole UI in VR.** The HUD stays fixed to the cockpit where X4 puts it, and you click it where you see it. Every menu (map, station builder, ship configuration, trading, dialogues) lines up with the pointer, and mouse steering aims at its ring.
 * **The mod's own cursor and mouse shim**: the pointer is drawn at the UI's depth in both eyes and clicks land where it appears.
 * **External and cinematic views.** F2/F3/F4 become the whole scene, with your head turning the camera; F6 is a steady window with its overlay. Even the start menu is a stereoscopic window.
@@ -113,8 +113,10 @@ resolution is sharper: a fifth on a Quest 2, a tenth on a G2. A Quest 3 or a Ste
 all of X4's 110 degrees or more, and keeps them.
 
 **Nebulae and X4's Volumetric Fog setting.** With the mod's clouds, X4's Volumetric Fog Off means
-no nebula clouds at all (X4's are removed too); Low, Medium and High mean the mod's clouds, which
-look the same at all three. With `vanilla`, X4's setting means what it always has.
+no nebula clouds at all (X4's are removed too); High means the mod's clouds at their sharpest, and
+Medium and Low the same clouds from a quarter and a sixteenth of the rays: softer, and lighter on
+the graphics card. The setting takes effect at once, in flight too. With `vanilla`, X4's setting
+means what it always has.
 
 ### Resolution and upscaling
 

@@ -440,19 +440,16 @@ struct PoseBlock {
     // is +-1 for a perspective projection, 0 for an orthographic one, which
     // then moves nothing). Zero is the identity.
     float head_fwd[4];
-    // **The head-look, undone: X4's billboards face the ship, not the head**
-    // (2026-11-26, Patola: "all the nebulae rotate simultaneously proportionally to
-    // my head's rotation"). X4's fog clouds are flat cards tagged `billboard_view`:
-    // X4 turns each to its camera's orientation every frame, and head-look turns
-    // that camera. This is the inverse of the head-look rotation in X4's view axes
-    // (x right, y up, z forward): its rows are the camera's right, up and forward
-    // in the ship's axes, as x4vr_camwrite.hpp writes them into X4. A card whose
-    // turn equals the camera's is turned by it to face the ship's forward, as X4
-    // would draw it with the head straight. Identity leaves every card as X4 turned it.
-    // **Unused since 1.0:** the vertex patch that read it (takes 465-472) didn't fix what
-    // was seen and left with the billboard experiments; the slot stays, at identity, so
-    // the block's layout (fog at 288, read by the march) doesn't move.
-    float look[16];
+    // **The march's extent** (2026-12-02, Patola's: the clouds follow X4's Volumetric Fog
+    // setting). x, y: the part of the march's volume it fills, as a fraction of its columns
+    // and rows -- 1 at High, 1/2 at Medium, 1/4 at Low; z, w: how far X4's blend may read in
+    // it, the centre of the last texel filled, so the linear filter never takes in one that
+    // wasn't. The march sizes its rays by x and y, and the blend scales X4's coordinates by
+    // them: read by both from one block, latched once an X4 frame, they can't disagree.
+    float march[4];
+    // What the look matrix of the billboard experiments held (takes 465-472, gone before
+    // 1.0): unread, kept so the block's layout (fog at 288) doesn't move.
+    float spare[12];
     // **The march's knobs** (layer/fog_march.comp, after take 480): x scales its density
     // (0: no smoke), y its glow, z its size (after take 481) -- in the march its extinction
     // (after take 489) -- w the sharpest it may be (after take 482). (1, 1, 1, 1) is the smoke as built, and an A/B's phases switch it
@@ -465,12 +462,13 @@ struct PoseBlock {
     // what an unresolved wisp leaves behind (0: its kHaze) -- after take 488.
     float fog2[4];
 };
-static_assert(sizeof(PoseBlock) == 320, "std140: three mat4 at 0, 64, 128, vec4s at 192 and "
-                                        "208, a mat4 at 224, vec4s at 288 and 304");
+static_assert(sizeof(PoseBlock) == 320, "std140: three mat4 at 0, 64, 128, vec4s at 192, 208 "
+                                        "and 224, slack to 288, vec4s at 288 and 304");
 // Where head_fwd sits, for the SPIR-V patch's second member.
 constexpr uint32_t kPoseHeadFwdOffset = 208;
-// Where look sits (read by nothing since the billboard experiments left, before 1.0).
-constexpr uint32_t kPoseLookOffset = 224;
+// Where the march's extent sits, for layer/fog_march.comp and the blend's patch.
+constexpr uint32_t kPoseMarchOffset = 224;
+static_assert(offsetof(PoseBlock, march) == kPoseMarchOffset, "fog_march.comp reads march at 224");
 // Where fog sits, for layer/fog_march.comp (which writes the number itself).
 constexpr uint32_t kPoseFogOffset = 288;
 static_assert(offsetof(PoseBlock, fog) == kPoseFogOffset, "fog_march.comp reads fog at 288");
@@ -567,8 +565,8 @@ constexpr float kIpdStep = 0.00005f;
 // the shader would then have to be robust to.
 inline void pose_set_euler(PoseBlock &p, float yaw_deg, float pitch_deg,
                            float roll_deg) {
-    float look[16], fog[4], fog2[4];
-    std::memcpy(look, p.look, sizeof look); // not this function's: kept
+    float march[4], fog[4], fog2[4];
+    std::memcpy(march, p.march, sizeof march); // not this function's: kept
     // Nor the smoke's knobs (take 485: cleared here every frame, the smoke had density 0
     // in every run without X4VR_FOG_AB, whose phases set them again after this call).
     std::memcpy(fog, p.fog, sizeof fog);
@@ -606,32 +604,20 @@ inline void pose_set_euler(PoseBlock &p, float yaw_deg, float pitch_deg,
     // motion for one frame. pose_roll_frame() advances it afterwards.
     for (int i = 0; i < 16; i++)
         p.r_prev[i] = p.r[i];
-    std::memcpy(p.look, look, sizeof look);
+    std::memcpy(p.march, march, sizeof march);
     std::memcpy(p.fog, fog, sizeof fog);
     std::memcpy(p.fog2, fog2, sizeof fog2);
 }
 
-// The look slot from X4's free-look angles, in the head-look's convention (yaw
-// positive to the LEFT, pitch positive up: x4vr::head_angles). The rows are the
-// camera's axes in the ship's, exactly x4vr_camwrite.hpp's rows_for, which is what
-// X4 turns its camera by; column-major for std140, so look[c*4 + r] = row r's c.
-// Not driving, the identity: X4's own billboards.
-// `eye`: the billboards face the eye, not the ship's forward (column 3's x at 1; the
-// patch reads it only where it drives, so an identity look stays X4's own).
-inline void pose_set_look(PoseBlock &p, float yaw_deg, float pitch_deg, bool drive,
-                          bool eye = false) {
-    for (int i = 0; i < 16; i++)
-        p.look[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-    if (!drive)
+// The march's extent for `rays` of the volume's `side` columns and rows (layer/x4vr_fog_march.hpp).
+inline void pose_set_march(PoseBlock &p, uint32_t rays, uint32_t side) {
+    if (!side)
         return;
-    p.look[12] = eye ? 1.0f : 0.0f;
-    const float d = 0.01745329251994330f;
-    const float psi = -yaw_deg * d, th = pitch_deg * d;
-    const float cy = std::cos(psi), sy = std::sin(psi), cp = std::cos(th), sp = std::sin(th);
-    const float rows[3][3] = {{cy, 0.f, -sy}, {-sy * sp, cp, -cy * sp}, {sy * cp, sp, cy * cp}};
-    for (int r = 0; r < 3; r++)
-        for (int c = 0; c < 3; c++)
-            p.look[c * 4 + r] = rows[r][c];
+    if (rays < 1 || rays > side)
+        rays = side;
+    const float f = (float)rays / (float)side;
+    p.march[0] = p.march[1] = f;
+    p.march[2] = p.march[3] = ((float)rays - 0.5f) / (float)side;
 }
 
 inline PoseBlock pose_identity() {
@@ -646,7 +632,8 @@ inline PoseBlock pose_identity() {
     p.eye_ofs[1] = 0.0f;
     p.eye_ofs[2] = 0.0f;
     p.eye_ofs[3] = 0.0f;
-    pose_set_look(p, 0.0f, 0.0f, false);
+    // The march's whole volume. Zeros would have it fill none, and the blend read one texel.
+    p.march[0] = p.march[1] = p.march[2] = p.march[3] = 1.0f;
     p.fog[0] = 1.0f; // the smoke as built
     p.fog[1] = 1.0f;
     p.fog[2] = 1.0f;

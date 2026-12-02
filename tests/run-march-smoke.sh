@@ -69,6 +69,27 @@ if [[ $VAL == 1 ]]; then
 fi
 grep -E '^F3_(MEAN|SPREAD)|^FAIL' <<<"$out3" | sed 's/^/       3 frames | /'
 rm -f "$LOG3"
+# X4's Volumetric Fog setting sizes the march (2026-12-02): Medium a quarter of the rays, Low
+# a sixteenth, into a corner of its volume that X4's blend, patched, reads as the whole picture.
+# Each level says so, blends a finite picture of ours, and leaves no more of it bare than High
+# does. A blend that read the volume whole would show smoke in the corner alone: built that
+# way, Low left 97% of the picture bare against High's 61% (the control, 2026-12-02).
+bare_high=$(sed -n 's/^BARE=//p' <<<"$out")
+for lv in 2 1; do
+    name=$([[ $lv == 2 ]] && echo Medium || echo Low)
+    LOGL="$(mktemp)"
+    outl=$(env VK_ADD_LAYER_PATH="$BUILD/layer" VK_INSTANCE_LAYERS="$LAYERS" X4VR_POSE=1 X4VR_STEREO=1 \
+           "${BL[@]}" X4VR_NEBULA=volumetric X4VR_LOG="$LOGL" SMOKE_FOG_LEVEL=$lv "$BIN" "${ARGS[@]}" 2>&1)
+    check "march at $name: said so" "grep -q \"fog level: X4's Volumetric Fog is $name\" '$LOGL'"
+    check "march at $name: picture finite, ours" "grep -q '^FINITE=1' <<<\"\$outl\" && grep -q '^OURS=1' <<<\"\$outl\""
+    check "march at $name: the whole picture, not a corner" \
+        "awk -v h=\"$bare_high\" -F= '/^BARE=/{b=\$2} END{exit !(h != \"\" && b < h + 0.1)}' <<<\"\$outl\""
+    if [[ $VAL == 1 ]]; then
+        check "march at $name: no validation error" "! grep -qiE 'Validation Error|VUID-' <<<\"\$outl\""
+    fi
+    grep -E '^BARE=' <<<"$outl" | sed "s/^/       $name (High $bare_high) | /"
+    rm -f "$LOGL"
+done
 # The player's other choice: X4VR_NEBULA=vanilla is X4's own, its preparation untouched.
 LOGV="$(mktemp)"
 outn0=$(env VK_ADD_LAYER_PATH="$BUILD/layer" VK_INSTANCE_LAYERS=VK_LAYER_X4VR_core X4VR_POSE=1 X4VR_STEREO=1 \

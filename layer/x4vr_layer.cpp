@@ -2180,6 +2180,30 @@ std::mutex g_march_mu;
 // (x4vr::spv::patch_fog_apply_march), or X4's own grid where the pose block's fog2.y is 0
 // (an A/B's vanilla phase, in which X4's own walk runs again).
 static bool fog_march_on() { return nebula_volumetric(); }
+
+// **X4's Volumetric Fog setting sizes the march** (Patola, 2026-12-02: "if it's low, use a very
+// low resolution puff; if it's medium, a low resolution puff; if it's high, our current
+// resolution"). X4's options menu reads the setting through an exported getter, one int of its
+// settings (0 Off, 1 Low, 2 Medium, 3 High); read here the same way, it follows the menu at
+// once. Off needs nothing of ours: X4 then dispatches no fog walk, so no march runs. -1: no
+// getter (not X4), and the march as at High.
+static int x4_fog_level() {
+    using Fn = int32_t (*)();
+    static const Fn get = (Fn)dlsym(RTLD_DEFAULT, "GetVolumetricFogOption");
+    return get ? (int)get() : -1;
+}
+// The march's rays across and down for a level: the whole volume at High, half at Medium, a
+// quarter at Low -- a quarter and a sixteenth of the rays, each wider, so the wisps' floor
+// (kFootPx rays) widens with them: the puff.
+static uint32_t march_rays_for(int level) {
+    return level == 1 ? x4vr::FogMarch::kW / 4 : level == 2 ? x4vr::FogMarch::kW / 2
+                                                            : x4vr::FogMarch::kW;
+}
+std::atomic<int> g_march_level{-2}; // the level the newest frame's block carries (-2: none yet)
+static const char *fog_level_name(int level) {
+    return level == 0 ? "Off" : level == 1 ? "Low" : level == 2 ? "Medium"
+                                           : level == 3 ? "High" : "unknown (no getter)";
+}
 x4vr::FogMarch &g_march = x4vr::immortal<x4vr::FogMarch>();
 // The march's GPU time and X4's own walk's, by phase (kind 0 V: X4's walk; 1 A, 2 B: ours),
 // after take 490: every phase ran at the headset's 90 fps cap, so frame times could not
@@ -4802,10 +4826,11 @@ void shader_knob_report(const char *when) {
                 X4VR_LOG("fog march %s: GPU time — OFF: %s", when, g_march_timer_why.c_str());
             } else {
                 std::string row;
-                static const char *const kKind[6] = {
+                static const char *const kKind[8] = {
                     "V (X4's own walk)", "A (our march)", "B (our march)",
-                    "X4's volume_base", "X4's volume_point", "X4's volume_shad"};
-                for (uint32_t k = 0; k < 6; k++) {
+                    "X4's volume_base", "X4's volume_point", "X4's volume_shad",
+                    "ours at Medium", "ours at Low"};
+                for (uint32_t k = 0; k < 8; k++) {
                     const std::vector<float> v = g_march_timer.sorted(k);
                     char t[160];
                     if (v.empty())
@@ -4822,11 +4847,13 @@ void shader_knob_report(const char *when) {
                          (unsigned long long)g_march_timer.lost(),
                          (unsigned long long)g_march_timer.stale());
                 X4VR_LOG("fog march %s: over %.0f ms on the GPU — X4's walk %llu, ours %llu (A) "
-                         "and %llu (B), X4's preparation %llu",
+                         "and %llu (B), at Medium %llu, at Low %llu, X4's preparation %llu",
                          when, (double)x4vr::GpuTimer::kSlowMs,
                          (unsigned long long)g_march_slow[0].load(),
                          (unsigned long long)g_march_slow[1].load(),
                          (unsigned long long)g_march_slow[2].load(),
+                         (unsigned long long)g_march_slow[6].load(),
+                         (unsigned long long)g_march_slow[7].load(),
                          (unsigned long long)(g_march_slow[3].load() + g_march_slow[4].load() +
                                               g_march_slow[5].load()));
             }
@@ -9685,9 +9712,6 @@ void pose_drive_residual(float head_yaw, float head_pitch, float cmd_yaw,
             g_pose.value.fog2[2] =
                 std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count();
         }
-        // The look slot: identity (it turned X4's billboards in the experiments of takes
-        // 465-472, gone before 1.0); nothing reads it now.
-        x4vr::pose_set_look(g_pose.value, cmd_yaw, cmd_pitch, false, false);
         g_pose.res_yaw = cy;
         g_pose.res_pitch = cp;
         // **Task #77, and it is NOT the same rotation as the line above.**
@@ -9810,6 +9834,23 @@ void pose_publish(VkCommandBuffer cb) {
         g_pose.resubmits++;
     if (g_pose.region_owner[it->second] != cb)
         g_pose.stolen++;
+    // The march's size by X4's Volumetric Fog setting, taken with the frame's pose: the march
+    // and X4's blend then read one size, whichever buffer each is in (2026-12-02).
+    if (fog_march_on()) {
+        const int level = x4_fog_level();
+        x4vr::pose_set_march(g_pose.value, march_rays_for(level), x4vr::FogMarch::kW);
+        if (g_march_level.exchange(level, std::memory_order_relaxed) != level) {
+            static uint32_t said = 0;
+            const uint32_t n = march_rays_for(level);
+            if (++said <= 64)
+                X4VR_LOG("fog level: X4's Volumetric Fog is %s — our march %ux%u rays (%s)",
+                         fog_level_name(level), n, n,
+                         level == 0 ? "X4 marches no fog at Off, so neither do we"
+                         : level == 1 ? "a sixteenth of High's: a soft puff"
+                         : level == 2 ? "a quarter of High's"
+                                      : "the whole volume");
+        }
+    }
     const x4vr::PoseBlock *src = &g_pose.value;
     g_pose.pub_res_yaw = g_pose.res_yaw;
     g_pose.pub_res_pitch = g_pose.res_pitch;
@@ -10381,7 +10422,11 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdDispatch(VkCommandBuffer cb, uint32_t x,
             // Our march: its own size, between barriers for its volume, timed by phase.
             g_march.barrier_before(cb);
             const int arm = fog_ab() ? g_fog_arm.load(std::memory_order_relaxed) : 1;
-            const int slot = g_march_timer.begin(cb, (uint32_t)std::max(arm, 1));
+            // Timed by X4's fog level too: at Medium and Low its own kinds (6 and 7). The
+            // dispatch is always the whole volume's; the shader stops the rays past the level's.
+            const int level = g_march_level.load(std::memory_order_relaxed);
+            const uint32_t kind = level == 2 ? 6u : level == 1 ? 7u : (uint32_t)std::max(arm, 1);
+            const int slot = g_march_timer.begin(cb, kind);
             d->CmdDispatch(cb, (x4vr::FogMarch::kW + 7) / 8, (x4vr::FogMarch::kH + 7) / 8, 1);
             g_march_timer.end(cb, slot);
             g_march.barrier_after(cb);
@@ -15495,7 +15540,8 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_QueuePresentKHR(
             const uint64_t n = ++g_march_slow[sl.kind];
             static const char *const kKind[x4vr::GpuTimer::kKinds] = {
                 "X4's own walk", "our march (A)", "our march (B)", "X4's volume_base",
-                "X4's volume_point", "X4's volume_shad"};
+                "X4's volume_point", "X4's volume_shad", "our march at Medium",
+                "our march at Low"};
             static uint32_t said = 0;
             if (said++ < 40)
                 X4VR_LOG("fog march: a slow dispatch — %s took %.2f ms on the GPU (recorded at "

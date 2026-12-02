@@ -16,6 +16,8 @@ add_executable(x4vr_test_multiview_render multiview_render.cpp)
 target_link_libraries(x4vr_test_multiview_render PRIVATE Vulkan::Vulkan)
 add_executable(x4vr_test_march_smoke march_smoke.cpp)
 target_link_libraries(x4vr_test_march_smoke PRIVATE Vulkan::Vulkan)
+# Its GetVolumetricFogOption, X4's export, must be found by name the way X4's is.
+set_target_properties(x4vr_test_march_smoke PROPERTIES ENABLE_EXPORTS ON)
 # The march's GPU stopwatch (layer/x4vr_gpu_timer.hpp) on a GPU: tests/run-gpu-timer.sh.
 add_executable(x4vr_test_gpu_timer gpu_timer.cpp)
 target_link_libraries(x4vr_test_gpu_timer PRIVATE Vulkan::Vulkan)

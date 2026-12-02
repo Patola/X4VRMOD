@@ -27,6 +27,13 @@
 #include <cstring>
 #include <vector>
 
+// X4's Volumetric Fog setting, as X4 exports it (0 Off, 1 Low, 2 Medium, 3 High): the layer
+// reads it by name, and finds this one in the test program. SMOKE_FOG_LEVEL; unset, High.
+extern "C" __attribute__((visibility("default"))) int32_t GetVolumetricFogOption() {
+    const char *e = getenv("SMOKE_FOG_LEVEL");
+    return e ? (int32_t)atoi(e) : 3;
+}
+
 #define CK(x)                                                                              \
     do {                                                                                   \
         VkResult r_ = (x);                                                                 \
@@ -488,8 +495,15 @@ int main(int argc, char **argv) {
         }
         const double mean = sum / 4096.0,
                      spread = std::sqrt(std::fmax(0.0, sum2 / 4096.0 - mean * mean));
-        printf("%sFINITE=%d\n%sMEAN=%.4f\n%sSPREAD=%.4f\n%sOURS=%d\n", pre, finite ? 1 : 0, pre,
-               mean, pre, spread, pre, (std::fabs(mean - 0.65) > 0.02 || spread > 0.005) ? 1 : 0);
+        // The share with no fog at all, the stand-in's 0.3 untouched: at a lower Volumetric Fog
+        // setting the march fills a corner of its volume, and a blend that read the volume
+        // whole would show smoke in that corner alone (2026-12-02).
+        int bare = 0;
+        for (int i = 0; i < 64 * 64; i++)
+            bare += std::fabs(h2f(px[i * 4 + 1]) - 0.3f) < 0.0005f;
+        printf("%sFINITE=%d\n%sMEAN=%.4f\n%sSPREAD=%.4f\n%sOURS=%d\n%sBARE=%.4f\n", pre,
+               finite ? 1 : 0, pre, mean, pre, spread, pre,
+               (std::fabs(mean - 0.65) > 0.02 || spread > 0.005) ? 1 : 0, pre, bare / 4096.0);
     };
     stats("");
     if (frames3) {

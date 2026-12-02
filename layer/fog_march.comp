@@ -32,6 +32,8 @@
 // the density (0: none), fog.y the glow, fog.z the extinction (kSigma times it: denser,
 // more defined), fog.w the wisps' thinness (kFootPx times it);
 // fog2.x where the smoke ends, fog2.z its clock (s), fog2.w its haze (0: kHaze).
+// march.xy: the part of the volume this frame's rays fill, by X4's Volumetric Fog setting
+// (2026-12-02): 1 at High, 1/2 at Medium, 1/4 at Low, into its corner.
 #extension GL_ARB_enhanced_layouts : require
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -55,6 +57,7 @@ layout(set = CAM_SET, binding = CAM_BINDING, std140) uniform X4Camera {
     layout(offset = 1532) float F_volume_scale;
 };
 layout(set = POSE_SET, binding = 0, std140) uniform X4vrPose {
+    layout(offset = 224) vec4 march; // x4vr::kPoseMarchOffset: x, y the part of the volume filled
     layout(offset = 288) vec4 fog;  // x4vr::kPoseFogOffset
     layout(offset = 304) vec4 fog2; // x: where the smoke ends, m (0: kFar); z: its clock, s; w: haze
 } pose;
@@ -84,8 +87,8 @@ layout(constant_id = 15) const float kDrift = 3.2;     // the clouds drift, m/s 
 layout(constant_id = 16) const float kMorph = 61.6;    // their outlines slide, m/s (12 to 488, 48 to 489, 77 to 491)
 layout(constant_id = 17) const float kChurn = 0.13;    // their curl churns, a second (0.02, 0.08)
 layout(constant_id = 18) const float kTint = 3.0;      // the light colour, deepened
-layout(constant_id = 19) const int kW = 704;           // the march's pixels across
-layout(constant_id = 20) const int kH = 704;           // and down
+layout(constant_id = 19) const int kW = 704;           // the volume's columns: the rays across at High
+layout(constant_id = 20) const int kH = 704;           // and rows
 layout(constant_id = 21) const int kK = 16;            // its depths
 layout(constant_id = 22) const float kStepFrac = 0.03; // steps at most this of the distance
 layout(constant_id = 23) const int kSkip = 1;          // skip space proven cloud-free
@@ -183,10 +186,16 @@ vec3 cell_view(vec3 uv) {
 }
 
 void main() {
+    // The rays this frame, by X4's Volumetric Fog setting (the layer's march.xy, 2026-12-02):
+    // all the volume's at High, a half each way at Medium, a quarter at Low, into its corner,
+    // which X4's blend then reads as the whole picture. The dispatch is always the whole
+    // volume's: the rays past them stop here.
+    const int W = pose.march.x > 0.0 ? clamp(int(pose.march.x * float(kW) + 0.5), 1, kW) : kW;
+    const int H = pose.march.y > 0.0 ? clamp(int(pose.march.y * float(kH) + 0.5), 1, kH) : kH;
     const ivec2 id = ivec2(gl_GlobalInvocationID.xy);
-    if (id.x >= kW || id.y >= kH)
+    if (id.x >= W || id.y >= H)
         return;
-    const vec2 uv = (vec2(id) + 0.5) / vec2(kW, kH);
+    const vec2 uv = (vec2(id) + 0.5) / vec2(W, H);
     const vec3 t4 = M_viewinverse[3].xyz;
     const vec3 anchor = dot(t4, t4) < 1.0 ? V_cameraposition.xyz : vec3(0.0);
     const vec3 origin = t4 + anchor;
@@ -194,7 +203,7 @@ void main() {
     // A low-res pixel's width at a metre, across the middle.
     const vec3 a = cell_view(vec3(0.0, 0.5, 0.5)), b = cell_view(vec3(1.0, 0.5, 0.5));
     const float span = abs(b.x - a.x) / max(abs(a.z), 1e-6);
-    const float px = span / float(kW);
+    const float px = span / float(W); // a ray's width: wisps thinner than kFootPx of it go
     const vec4 knobs = pose.fog;
     const float far = pose.fog2.x > 0.0 ? pose.fog2.x : kFar;
     const float footpx = kFootPx * (knobs.w > 0.0 ? knobs.w : 1.0);

@@ -6051,7 +6051,7 @@ inline bool patch_fog_apply_march(std::vector<uint32_t> &code, uint32_t pose_set
     if (!iterate(code, insts))
         return r.why = "not SPIR-V", false;
     bool has_pass = false;
-    uint32_t t_float = 0, t_v4 = 0, t_int = 0, t_bool = 0, t_bv4 = 0;
+    uint32_t t_float = 0, t_v3 = 0, t_v4 = 0, t_int = 0, t_bool = 0, t_bv4 = 0;
     std::unordered_map<uint32_t, uint32_t> int_const; // id -> value (32-bit int constants)
     std::unordered_set<uint32_t> img3d, arr3d, ptr_arr3d, var_arr3d;
     std::unordered_map<uint32_t, uint32_t> chain39, load39, si39; // result -> source
@@ -6081,6 +6081,8 @@ inline bool patch_fog_apply_march(std::vector<uint32_t> &code, uint32_t pose_set
         case OpTypeVector:
             if (in.len >= 4 && w[2] == t_float && t_float && w[3] == 4)
                 t_v4 = w[1];
+            if (in.len >= 4 && w[2] == t_float && t_float && w[3] == 3)
+                t_v3 = w[1];
             if (in.len >= 4 && w[2] == t_bool && t_bool && w[3] == 4)
                 t_bv4 = w[1];
             break;
@@ -6155,6 +6157,24 @@ inline bool patch_fog_apply_march(std::vector<uint32_t> &code, uint32_t pose_set
         return r.why = found ? "more than one sample of element 39" : "no sample of a 3D image at element 39", false;
     const uint32_t *tw = &code[insts[target].start];
     const uint32_t t_si = si_type[tw[3]];
+    // Its coordinate, a vec3 (X4's own mapping, 0 to 1): ours is it scaled into the corner
+    // the march filled this frame (the block's march.xy) and held inside the last texel
+    // filled (march.zw), so a lower Volumetric Fog setting reads its smaller march whole.
+    // Its type, from the instruction that defines it: (type, result) in a function body, where
+    // the stores and branches that also name it in their third word are passed over.
+    uint32_t coord_type = 0;
+    for (const Inst &in : insts) {
+        if (in.start < first_fn || in.len < 3 || code[in.start + 2] != tw[4])
+            continue;
+        if (in.op == OpStore || in.op == 63 /* OpCopyMemory */ || in.op == 99 /* OpImageWrite */ ||
+            in.op == 246 /* OpLoopMerge */ || in.op == 247 /* OpSelectionMerge */ ||
+            in.op == 250 /* OpBranchConditional */ || in.op == 251 /* OpSwitch */)
+            continue;
+        coord_type = code[in.start + 1];
+        break;
+    }
+    if (!t_v3 || coord_type != t_v3)
+        return r.why = "the sample's coordinate is not a vec3 of floats", false;
 
     uint32_t bound = code[3];
     auto new_id = [&bound]() { return bound++; };
@@ -6179,16 +6199,19 @@ inline bool patch_fog_apply_march(std::vector<uint32_t> &code, uint32_t pose_set
     emit(decls, OpTypePointer, {ptr_si, StorageClassUniformConstant, t_si});
     emit(decls, OpVariable, {ptr_si, var_m, StorageClassUniformConstant});
     const uint32_t t_blk = new_id(), ptr_blk = new_id(), ptr_v4 = new_id(), var_p = new_id(),
-                   c0 = new_id();
-    emit(decls, OpTypeStruct, {t_blk, t_v4});
+                   c0 = new_id(), c1 = new_id();
+    // The layer's block, two of its members: march (the extent) and fog2 (the choice).
+    emit(decls, OpTypeStruct, {t_blk, t_v4, t_v4});
     emit(decls, OpTypePointer, {ptr_blk, StorageClassUniform, t_blk});
     emit(decls, OpTypePointer, {ptr_v4, StorageClassUniform, t_v4});
     emit(decls, OpVariable, {ptr_blk, var_p, StorageClassUniform});
     emit(decls, OpConstant, {t_int, c0, 0});
+    emit(decls, OpConstant, {t_int, c1, 1});
     emit(annos, OpDecorate, {var_m, DecorationDescriptorSet, pose_set});
     emit(annos, OpDecorate, {var_m, DecorationBinding, march_binding});
     emit(annos, OpDecorate, {t_blk, DecorationBlock});
-    emit(annos, OpMemberDecorate, {t_blk, 0u, DecorationOffset, x4vr::kPoseFogOffset + 16});
+    emit(annos, OpMemberDecorate, {t_blk, 0u, DecorationOffset, x4vr::kPoseMarchOffset});
+    emit(annos, OpMemberDecorate, {t_blk, 1u, DecorationOffset, x4vr::kPoseFogOffset + 16});
     emit(annos, OpDecorate, {var_p, DecorationDescriptorSet, pose_set});
     emit(annos, OpDecorate, {var_p, DecorationBinding, pose_binding});
 
@@ -6212,11 +6235,31 @@ inline bool patch_fog_apply_march(std::vector<uint32_t> &code, uint32_t pose_set
             const uint32_t msi = new_id(), mv = new_id(), pp = new_id(), f2 = new_id(),
                            k = new_id(), b = new_id(), bv = new_id();
             emit(out, OpLoad, {t_si, msi, var_m});
+            // The coordinate in the march's corner: min(uv * march.xy, march.zw), z as it is.
+            const uint32_t pm = new_id(), m = new_id(), uvw = w[4], xyz = new_id();
+            emit(out, OpAccessChain, {ptr_v4, pm, var_p, c0});
+            emit(out, OpLoad, {t_v4, m, pm});
+            uint32_t comp[2] = {};
+            for (uint32_t a = 0; a < 2; a++) {
+                const uint32_t u = new_id(), sc = new_id(), hi = new_id(), us = new_id(),
+                               lt = new_id(), cl = new_id();
+                emit(out, OpCompositeExtract, {t_float, u, uvw, a});
+                emit(out, OpCompositeExtract, {t_float, sc, m, a});
+                emit(out, OpCompositeExtract, {t_float, hi, m, a + 2});
+                emit(out, OpFMul, {t_float, us, u, sc});
+                emit(out, OpFOrdLessThan, {t_bool, lt, us, hi});
+                emit(out, OpSelect, {t_float, cl, lt, us, hi});
+                comp[a] = cl;
+            }
+            const uint32_t z = new_id();
+            emit(out, OpCompositeExtract, {t_float, z, uvw, 2});
+            emit(out, OpCompositeConstruct, {t_v3, xyz, comp[0], comp[1], z});
             std::vector<uint32_t> ours(w + 1, w + in.len);
             ours[1] = mv;
             ours[2] = msi;
+            ours[3] = xyz;
             emit_words(OpImageSampleExplicitLod, ours);
-            emit(out, OpAccessChain, {ptr_v4, pp, var_p, c0});
+            emit(out, OpAccessChain, {ptr_v4, pp, var_p, c1});
             emit(out, OpLoad, {t_v4, f2, pp});
             emit(out, OpCompositeExtract, {t_float, k, f2, 1});
             // A choice, not a blend (after take 487): in A and B X4's walk does not run, so

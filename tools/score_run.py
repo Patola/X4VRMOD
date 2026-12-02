@@ -5772,9 +5772,29 @@ def main(path):
         # After take 490 (every phase at the 90 fps cap): the march's GPU stopwatch.
         gpu = re.findall(r"fog march final: GPU time a dispatch — (.*)$", text, re.M)
         goff = re.findall(r"fog march (?:final|periodic): GPU time — OFF: (.*)$", text, re.M)
+        # X4's Volumetric Fog setting sizes the march (2026-12-02): the levels as they changed,
+        # and each level's own stopwatch.
+        levels = re.findall(r"^\[ *([\d.]+)\] layer   fog level: X4's Volumetric Fog is (\w+) — "
+                            r"our march (\d+)x\d+ rays", text, re.M)
+        if levels:
+            t0l = float(levels[0][0])
+            print("foglevel " + ", then ".join(f"{n} ({r} rays) at +{float(t) - t0l:.0f} s"
+                                               for t, n, r in levels[:12])
+                  + (f", ... {len(levels)} changes" if len(levels) > 12 else ""))
+            if gpu:
+                for kind, label in (("A (our march)", "High"), ("ours at Medium", "Medium"),
+                                    ("ours at Low", "Low")):
+                    m = re.search(re.escape(kind) + r": median ([\d.]+) ms, p90 ([\d.]+), max "
+                                  r"([\d.]+), (\d+) timed", gpu[-1])
+                    if m:
+                        print(f"foglevel {label:6s} GPU median {m.group(1)} ms, p90 {m.group(2)}, "
+                              f"max {m.group(3)} over {m.group(4)} dispatch(es)")
+        elif mfin and int(mfin[-1][0]) > 0:
+            print("foglevel not logged: a build from before the march followed X4's setting")
         if gpu:
             print(f"fogmarch GPU time: {gpu[-1][:300]}")
-            ours = re.findall(r"(A|B) \(our march\): (none timed|median ([\d.]+) ms)", gpu[-1])
+            ours = re.findall(r"(A \(our march\)|B \(our march\)|ours at Medium|ours at Low): "
+                              r"(none timed|median ([\d.]+) ms)", gpu[-1])
             if (mfin and int(mfin[-1][0]) > 0 and flying and ours
                     and all(o[1] == "none timed" for o in ours)):
                 fails.append("fog march: its GPU stopwatch read no time of our march, which ran")

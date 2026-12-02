@@ -39,7 +39,7 @@ struct GpuTimerFns {
 
 class GpuTimer {
 public:
-    static constexpr uint32_t kSlots = 1024, kKinds = 6;
+    static constexpr uint32_t kSlots = 1024, kKinds = 8;
     // A time over kSlowMs is kept with its frame (after take 495: a rare 4 ms dispatch).
     static constexpr float kSlowMs = 2.f;
     struct Slow {
