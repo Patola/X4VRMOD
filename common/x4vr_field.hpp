@@ -11,8 +11,40 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace x4vr {
+
+// Whose field a frame asks to be declared with, before X4's is checked to cover it (issue #3).
+// X4VR_DECLARE_FIELD: unset (Auto), the runtime's where it refuses ours, and always with
+// SteamVR; own, X4's always; native, the runtime's always; ab, the two in turn.
+//
+// SteamVR says it takes a field of our own, and through its own direct mode (a Reverb G2 on
+// the Oasis driver, 2026-11-28) shows the picture as the headset's own field all the same:
+// straight ahead 12 degrees out in each eye, double vision, gone with the runtime's field
+// declared. Through a driver that streams (the Steam Frame on vrlink) it honours ours, but
+// there the runtime's field is no worse, and the mod can't tell the two paths apart.
+enum class DeclField { Auto, Own, Native, Ab };
+
+inline bool is_steamvr(const char *runtime_name) {
+    return runtime_name && !strncmp(runtime_name, "SteamVR", 7);
+}
+
+// `fov_mutable`: 1 allowed, 0 refused, -1 never answered. `ab_odd`: Ab's second phase.
+inline bool runtime_field_asked(DeclField m, const char *runtime_name, int fov_mutable,
+                                bool ab_odd) {
+    switch (m) {
+    case DeclField::Own:
+        return false;
+    case DeclField::Native:
+        return true;
+    case DeclField::Ab:
+        return ab_odd;
+    case DeclField::Auto:
+        break;
+    }
+    return fov_mutable == 0 || is_steamvr(runtime_name);
+}
 
 struct FieldRect {
     bool ok = false; // the reported field lies inside X4's

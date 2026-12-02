@@ -62,6 +62,35 @@ int main() {
     check(all.ok && all.x == 0 && all.y == 0 && all.w == 2816 && all.h == 2816,
           "X4's own field is the whole image");
 
+    // Whose field is asked for (issue #3): SteamVR said it took ours and showed it as the G2's.
+    {
+        const DeclField A = DeclField::Auto;
+        check(runtime_field_asked(A, "SteamVR/OpenXR", 1, false),
+              "SteamVR, which allows ours: its own asked for all the same");
+        check(runtime_field_asked(A, "SteamVR/OpenXR", -1, false),
+              "...and when it never answered");
+        check(!runtime_field_asked(A, "WiVRn 'v26.9-163-gdc25bc39'", 1, false) &&
+                  !runtime_field_asked(A, "Monado(XRT) by Collabora et al", 1, false),
+              "WiVRn and Monado, which allow ours: X4's, as before");
+        check(runtime_field_asked(A, "WiVRn", 0, false), "a runtime that refuses ours: its own");
+        check(!runtime_field_asked(A, nullptr, 1, false) && !runtime_field_asked(A, "", 1, false),
+              "no name: X4's");
+        check(!runtime_field_asked(A, "steamvr", 1, false) &&
+                  !runtime_field_asked(A, "Not SteamVR", 1, false),
+              "only a name that starts SteamVR, as it spells it");
+        check(!runtime_field_asked(DeclField::Own, "SteamVR/OpenXR", 0, true),
+              "own: X4's, even where refused (the test's own choice)");
+        check(runtime_field_asked(DeclField::Native, "WiVRn", 1, false), "native: always asked");
+        check(!runtime_field_asked(DeclField::Ab, "SteamVR/OpenXR", 1, false) &&
+                  runtime_field_asked(DeclField::Ab, "WiVRn", 1, true),
+              "ab: by its phase alone, whatever the runtime");
+        // Asked is not declared: X4's still has to cover it. The Frame through SteamVR at 110.
+        const bool frame_covered =
+            rect(-59.09f, 50.47f, 49.85f, -59.73f).ok && rect(-50.38f, 59.08f, 49.95f, -59.48f).ok;
+        check(runtime_field_asked(A, "SteamVR/OpenXR", 1, false) && !frame_covered,
+              "...so the Steam Frame at 110 deg keeps X4's whole field, as in every take");
+    }
+
     const float id[4] = {0.f, 0.f, 0.f, 1.f};
     const float l[3] = {-0.0317f, 1.1f, 0.2f}, r[3] = {0.0317f, 1.1f, 0.2f};
     EyePair p = eye_pair(id, id, l, r);

@@ -16335,18 +16335,20 @@ inline XrFovf vr_declared_fov() {
 const XrFovf g_vr_fov = vr_declared_fov();
 VrState &g_vrs = x4vr::immortal<VrState>();
 
-// **declfield: X4's whole field, or the part of it the headset shows** (issue #3,
-// 2026-11-25: double vision on a Reverb G2 through SteamVR's Oasis driver, with a
-// picture whose eyes measure right on screen). What a frame is declared with is X4's
-// symmetric 110 degrees and its whole image; a runtime may refuse any field but its
-// own (fovMutable false), and shown as the G2's own field that picture puts straight
-// ahead 12 degrees outwards in each eye. Then the same image is declared by the part
-// its own field falls on (x4vr_field.hpp), where X4's covers it, as on every headset
-// narrower than 110 degrees. X4VR_DECLARE_FIELD: unset, the runtime's only where it
-// refuses ours; own, always ours; native, the runtime's wherever X4's covers it; ab,
-// the two in turn, changing at each recentre and at the mod's own at the panel (so the
-// loading's frames are ours, and play begins with the runtime's).
-enum class DeclField { Auto, Own, Native, Ab };
+// **declfield: X4's whole field, or the part of it the headset shows** (issue #3:
+// double vision on a Reverb G2 through SteamVR's Oasis driver, with a picture whose
+// eyes measure right on screen). A frame is declared with X4's symmetric 110 degrees
+// and its whole image, or by the part the runtime's own field falls on
+// (x4vr_field.hpp), where X4's covers it, as on every headset narrower than 110
+// degrees. Shown as the G2's own field, X4's whole picture puts straight ahead 12
+// degrees outwards in each eye. The runtime's is declared where it refuses ours
+// (fovMutable false), and with SteamVR, which said it took ours and still showed it
+// as the G2's own (ShotBotv13's two reports of 2026-11-28: double with ours, single
+// with its own). X4VR_DECLARE_FIELD: own, always ours; native, the runtime's
+// wherever X4's covers it; ab, the two in turn, changing at each recentre and at the
+// mod's own at the panel (so the loading's frames are ours, and play begins with the
+// runtime's).
+using x4vr::DeclField;
 DeclField decl_field_mode() {
     static const DeclField m = [] {
         const char *e = getenv("X4VR_DECLARE_FIELD");
@@ -17465,12 +17467,15 @@ bool vr_begin_blit(VkSwapchainKHR x4sc) {
                      oat.fov[1].angleRight * k, oat.fov[1].angleUp * k,
                      oat.fov[1].angleDown * k, g_vr_fov.angleRight * k);
         else
-            X4VR_LOG("vr: declaring a symmetric field of +-%.2f deg per eye, "
+            // Not a word here about whether the runtime honours it: that
+            // was printed on every headset, from one probe on Patola's, and
+            // was false on ShotBotv13's G2 through SteamVR (issue #3).
+            // The declfield lines say which field each frame carries.
+            X4VR_LOG("vr: rendering a symmetric field of +-%.2f deg per eye, "
                      "from X4VR_FOV=%s%s. No off-axis affine this run, so "
-                     "render and declaration are both symmetric and agree. "
-                     "The runtime's own views are canted (the FOV centre is "
-                     "15.04 deg out) and it honours ours instead — probe run 3 "
-                     "confirmed that on hardware.",
+                     "the picture is declared with that field, or by the part "
+                     "of it the runtime's own falls on (the declfield lines "
+                     "say which).",
                      g_vr_fov.angleRight * k, knob ? knob : "1.0",
                      knob ? "" : " (UNSET — X4 is at its default 73.74 deg "
                                  "field, which is narrower than the headset's; "
@@ -17778,10 +17783,6 @@ static void ipd_from_headset(float meas) {
     }
 }
 
-// Where an eye is declared to have rendered from, for the declared orientation
-// q (#75's position half; see the eye loop in vr_thread): the neutral point
-// plus our own eye offset turned by q, plus the head's offset in the room --
-// or, without that, the runtime's own eye position.
 // Both eyes or neither: one eye's own field and the other's would be two frames.
 static bool decl_field_native(const x4vr::FieldRect part[2]) {
     static int said = -1;
@@ -17792,9 +17793,8 @@ static bool decl_field_native(const x4vr::FieldRect part[2]) {
     // own recentre moves g_space_epoch too, so that counts two a recentre (take 461, where
     // the A/B never turned).
     const uint64_t phase = forward_latch_on() ? g_fwd.latches : g_space_epoch;
-    const bool asked = m == DeclField::Native ||
-                       (m == DeclField::Auto && g_vrs.rt.fov_mutable == 0) ||
-                       (m == DeclField::Ab && (phase & 1));
+    const bool asked =
+        x4vr::runtime_field_asked(m, g_vrs.rt.runtime_name, g_vrs.rt.fov_mutable, phase & 1);
     const bool native = asked && covered;
     if (said < 0) {
         const float k = 57.2957795130823f;
@@ -17814,7 +17814,11 @@ static bool decl_field_native(const x4vr::FieldRect part[2]) {
         X4VR_LOG("declfield: %s%s%s", native ? "the RUNTIME'S field is declared, with the part of "
                                                "the image it falls on"
                                              : "X4's own field is declared, with the whole image",
-                 m == DeclField::Auto  ? (native ? " — the runtime allows no other" : "")
+                 m == DeclField::Auto
+                     ? (!native                     ? ""
+                        : g_vrs.rt.fov_mutable == 0 ? " — the runtime allows no other"
+                                                    : " — SteamVR, which said it took ours and "
+                                                      "showed it as the headset's own (issue #3)")
                  : m == DeclField::Own ? " (X4VR_DECLARE_FIELD=own)"
                  : m == DeclField::Ab  ? " (X4VR_DECLARE_FIELD=ab, from this recentre on)"
                                        : " (X4VR_DECLARE_FIELD=native)",
@@ -17841,6 +17845,10 @@ static void declare_field(uint32_t e, XrCompositionLayerProjectionView *pv) {
     pv->subImage.imageRect = {{r.x, r.y}, {r.w, r.h}};
 }
 
+// Where an eye is declared to have rendered from, for the declared orientation
+// q (#75's position half; see the eye loop in vr_thread): the neutral point
+// plus our own eye offset turned by q, plus the head's offset in the room --
+// or, without that, the runtime's own eye position.
 static XrVector3f declared_eye_position(const float q[4], uint32_t e, const XrView &view) {
     XrVector3f p = view.pose.position;
     if (declare_rendered_pos() && g_reye.valid.load(std::memory_order_acquire)) {
@@ -19033,7 +19041,9 @@ void vr_thread() {
                 // symmetric, we declare symmetric, self-consistent. Monado
                 // reads this to build its UV-to-tangent map and probe run 3
                 // confirmed on hardware that it honours what we give it rather
-                // than substituting its own.
+                // than substituting its own. SteamVR says it does and, on a G2
+                // through its own direct mode, didn't: declare_field below
+                // then declares its field instead (issue #3).
                 const OffAxisPair &oat = offaxis_target();
                 // **Published AFTER both branches, so it is what was actually
                 // declared and not what one path would have declared.** The

@@ -5853,6 +5853,15 @@ def main(path):
         if fm.group(1) == "NOT allowed" and df and df[-1] != "the RUNTIME'S" and not df_mode:
             fails.append("the runtime allows no field of view but its own, and X4's was declared "
                          "(it reaches past X4's): a runtime that ignores ours shows double vision")
+        # SteamVR says it takes ours and, on a G2 through its own direct mode, showed it as the
+        # headset's own (issue #3, 2026-11-28): where X4's covers its field, its field it is.
+        # ShotBotv13's default rc11 report is the control: covered, X4's declared, double.
+        steam = re.search(r'xr: runtime "SteamVR', text)
+        covered = "declfield: the runtime's own field falls on" in text
+        if steam and covered and df and "the RUNTIME'S" not in df and not df_mode:
+            fails.append("SteamVR, X4's field covers the headset's, and X4's own was declared "
+                         "all run: that is issue #3's double vision on a G2 (a build before the "
+                         "SteamVR default)")
     if df_mode and df_mode.group(1) in ("native", "ab"):
         if "declfield:" not in text:
             fails.append("X4VR_DECLARE_FIELD was asked for and the layer never mentioned declfield: "
