@@ -37,10 +37,17 @@ LC_ALL=C
 export LC_ALL
 cd "$(dirname "$0")/.." || exit 1
 
-X4="${X4VR_GAME:-$(build/launcher/x4vrmod locate 2>/dev/null)}"
+X4="${X4_BINARY:-${X4VR_GAME:-$(build/launcher/x4vrmod locate 2>/dev/null)}}"
 SRC=injector/x4vr_inject.cpp
 if [ ! -f "$X4" ] || ! command -v objdump >/dev/null; then
     echo "SKIP  no X4 binary or no objdump — the rule is unchecked"
+    exit 0
+fi
+# The callees below are at build 23660954's addresses (tests/x4_path.hpp says why).
+moved=$(build/launcher/x4vrmod probe x4 "$X4" --map 2>/dev/null |
+        awk '($1 == "code" || $1 == "data") && $3 != 0 { m++ } END { print m + 0 }')
+if [ "$moved" != 0 ]; then
+    echo "SKIP  $X4: $moved of its code's blocks moved since build 23660954, whose addresses this reads — X4_BINARY=<a copy of it> checks the rule"
     exit 0
 fi
 

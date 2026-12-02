@@ -14,8 +14,8 @@ cd "$(dirname "$0")/.." || exit 1
 CLI=build/launcher/x4vrmod
 [ -x "$CLI" ] || { echo "build first"; exit 1; }
 
-X4=$("$CLI" probe x4 2>/dev/null | sed -n 's/^program  //p')
-if [ -z "$X4" ] || ! "$CLI" probe x4 >/dev/null 2>&1; then
+X4="${X4_BINARY:-$("$CLI" probe x4 2>/dev/null | sed -n 's/^program  //p')}"
+if [ -z "$X4" ] || ! "$CLI" probe x4 "$X4" >/dev/null 2>&1; then
     echo "skip  no analysed X4 here"
     exit 0
 fi
@@ -25,6 +25,22 @@ trap 'rm -rf "$T"' EXIT
 fail=0
 ok()  { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+# The cases below flip bytes at build 23660954's addresses, the build the mod is written in.
+# An X4 whose code has moved since (Steam's hotfix of 2026-12-02, 27093066) gets what GOG's
+# gets: every feature fits, through the relocation, and every block is found. X4_BINARY=<a
+# copy of build 23660954> runs the rest.
+moved=$("$CLI" probe x4 "$X4" --map 2>/dev/null |
+        awk '($1 == "code" || $1 == "data") && $3 != 0 { m++ } END { print m + 0 }')
+if [ "$moved" != 0 ]; then
+    out=$("$CLI" probe x4 "$X4"); rc=$?
+    [ "$rc" = 0 ] && [ "$(grep -c '^ok ' <<<"$out")" = 10 ] \
+        && ok "this X4, $moved blocks of its code moved: all 10 features fit" || bad "moved build: $out"
+    "$CLI" probe x4 "$X4" --map | grep -q '^found [0-9]* missing 0$' \
+        && ok "...and every block is found" || bad "moved build: a block is missing"
+    echo "skip  the cases at build 23660954's addresses: X4_BINARY=<a copy of it> runs them"
+    exit $fail
+fi
 
 G="$T/game"
 mkdir -p "$G/extensions"

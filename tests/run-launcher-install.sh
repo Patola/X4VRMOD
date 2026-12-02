@@ -303,8 +303,13 @@ out=$($I report --note "It broke" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "report: made" || bad "report: $out"
 arch=$(grep -E '\.tar\.gz$' <<<"$out" | tr -d ' ')
 want "report: the archive is there" "[ -f '$arch' ]"
-tar tzf "$arch" | grep -q 'session.log' && ok "report: it holds the session" || bad "report: no session.log"
-if tar xzOf "$arch" 2>/dev/null | grep -qF "$H"; then bad "report: the home folder is in it"; else ok "report: the home folder isn't in it"; fi
+# Read whole, then searched: with pipefail, `tar ... | grep -q` fails when grep's early match
+# leaves tar writing into a closed pipe (SIGPIPE), by where the file falls in the archive --
+# which failed the first check now and then, and could pass the second with the home in it.
+listing=$(tar tzf "$arch")
+grep -q 'session.log' <<<"$listing" && ok "report: it holds the session" || bad "report: no session.log"
+contents=$(tar xzOf "$arch" 2>/dev/null)
+if grep -qF "$H" <<<"$contents"; then bad "report: the home folder is in it"; else ok "report: the home folder isn't in it"; fi
 grep -q 'issues/new?template=bug_report.yml' <<<"$out" && ok "report: it gives the issue's address" || bad "report: no address"
 if [ -d "$H/x4vrmod-reports" ]; then mv "$H/x4vrmod-reports" "$T/reports-kept"; fi
 
