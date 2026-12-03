@@ -1503,3 +1503,22 @@ XR_RUNTIME_JSON=/home/patola/.local/share/Steam/steamapps/common/SteamVR/steamxr
 XR_RUNTIME_JSON=/home/patola/.local/share/Steam/steamapps/common/SteamVR/steamxr_linux64.json X4VR_TAKE=499 X4VR_LOG=/tmp/x4vr-take499.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_FOV=1.55 X4VR_DECLARE_FIELD=ab build/launcher/x4vrmod run
 X4VR_TAKE=500 X4VR_LOG=/tmp/x4vr-take500.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_FOV=1.4313 build/launcher/x4vrmod run
 ```
+
+**Takes 501 and 502 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-03):** the
+mod's clouds following X4's Volumetric Fog setting (b30711e), switched in flight. 501 went
+Medium, High, Medium, Low, High, Off, High: every level looked right ("Low the least detailed,
+Medium in between, High the most"), but after Off to High X4's menu stopped being drawn for
+26 s, the cursor leaving a trail, until Escape; X4 alone never did it. The layer kept a dozen
+maps by X4's module and pipeline handles and forgot only some when X4 destroyed them, so a
+handle handed back took the old object's role -- a UI pipeline could get another shader's
+canvas variant. Fixed in c641bc7. 502, with it, went High, Off, High, Low, Off, High, Medium,
+Off, High: the menu answered within 4 to 9 s of each change (a trail for a couple of seconds,
+while X4 rebuilt its shaders), and at the end the layer held nothing of the 7507 modules and
+pipelines X4 had destroyed. 502 PASS. The march's GPU time there, median: High 0.328 ms,
+Medium 0.145, Low 0.107. Alone (the bench, 12 views): High 0.54 ms, Medium 0.24, Low 0.22 on
+the RX 7900 XTX, and 1.63, 0.48, 0.21 on the RTX 3070 laptop; a dispatch sized to the level
+instead of the whole volume's saved nothing on either.
+
+```
+X4VR_TAKE=502 X4VR_LOG=/tmp/x4vr-take502.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```

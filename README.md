@@ -116,7 +116,9 @@ all of X4's 110 degrees or more, and keeps them.
 no nebula clouds at all (X4's are removed too); High means the mod's clouds at their sharpest, and
 Medium and Low the same clouds from a quarter and a sixteenth of the rays: softer, and lighter on
 the graphics card. The setting takes effect at once, in flight too. With `vanilla`, X4's setting
-means what it always has.
+means what it always has. What they cost a frame, measured on their own: 1.6 ms at High, 0.5 at
+Medium and 0.2 at Low on an RTX 3070 laptop; 0.5, 0.24 and 0.22 on an RX 7900 XTX, whose larger
+graphics card isn't kept busy by so few rays. On a laptop, Medium or Low is worth trying.
 
 ### Resolution and upscaling
 
