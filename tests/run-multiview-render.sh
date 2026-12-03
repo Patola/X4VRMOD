@@ -3342,6 +3342,19 @@ cv_run
 cv_off=$CV_ERRS
 cv_off_built=$(grep -c 'ui twin: 1 built' "$CV_LOG" || true)
 cv_off_bound=$(grep -c 'ui twin: first twin BOUND' "$CV_LOG" || true)
+# Take 501: the canvas variant and the canvas pipeline were kept by X4's handles after X4
+# destroyed them, and a handle handed back for another module or pipeline got the old one's
+# canvas. This program destroys all it made, so the layer must hold nothing at the end. The
+# control, a layer that kept them: canvas variants 1, canvas 1 (2026-12-03).
+hl=$(grep -o 'handles (final): .*' "$CV_LOG" || true)
+if grep -q 'canvas variants 0,' <<<"$hl" && grep -q '— canvas 0,' <<<"$hl" && \
+    grep -q 'canvas twins 0,' <<<"$hl" && grep -qE '; [1-9][0-9]* forgotten' <<<"$hl" && \
+    grep -q 'swapped into 1 pipeline stage' "$CV_LOG"; then
+    printf 'ok   %-38s %s\n' "canvas: nothing held once destroyed" "a variant used, then forgotten"
+else
+    printf 'FAIL %-38s %s\n' "canvas: nothing held once destroyed" "${hl:0:200}"
+    fails=$((fails + 1))
+fi
 rm -f "$CV_LOG"
 cv_run X4VR_TEST_CINEMATIC=1
 cv_on=$CV_ERRS

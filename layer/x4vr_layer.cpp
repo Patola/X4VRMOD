@@ -9128,6 +9128,9 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateShaderModule(
     return r;
 }
 
+// X4's modules and pipelines whose destruction the layer has seen, and forgotten (take 501).
+std::atomic<uint64_t> g_handles_forgotten{0};
+
 VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
     VkDevice device, VkShaderModule mod, const VkAllocationCallbacks *ac) {
     DeviceData *d;
@@ -9135,7 +9138,13 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
         std::lock_guard<std::mutex> lock(g_mu);
         d = &g_devices.at(dispatch_key(device));
     }
-    VkShaderModule twin = VK_NULL_HANDLE;
+    // **Every map keyed by this module forgets it, and what the layer made for it goes with it**
+    // (take 501). X4 rebuilds its fog and UI shaders at each Volumetric Fog change, and Vulkan
+    // hands a freed handle back for the next module: the canvas variant, the march's roles and
+    // the cards' were kept by handle and never let go, so a new module could be swapped for an
+    // old one's canvas variant, or taken for X4's fog -- and after Off to High the menu stopped
+    // being drawn for 26 s. The variants were leaked as well.
+    VkShaderModule twin = VK_NULL_HANDLE, canvas = VK_NULL_HANDLE, march_own = VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> lock(g_variants.mu);
         auto it = g_variants.original.find(mod);
@@ -9143,6 +9152,12 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
             twin = it->second;
             g_variants.original.erase(it);
         }
+        auto c = g_variants.canvas.find(mod);
+        if (c != g_variants.canvas.end()) {
+            canvas = c->second;
+            g_variants.canvas.erase(c);
+        }
+        g_variants.info.erase(mod);
     }
     {
         // Vulkan is free to hand this handle straight back for a different
@@ -9151,6 +9166,23 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
         std::lock_guard<std::mutex> lock(g_mod_mu);
         g_mod_serial.erase(mod);
         g_mod_samplers.erase(mod);
+        g_mod_frag_patched.erase(mod);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_march_mu);
+        g_march_mods.erase(mod);
+        if (auto x = g_march_x4mod.find(mod); x != g_march_x4mod.end()) {
+            march_own = x->second;
+            g_march_x4mod.erase(x);
+        }
+        g_fog_prep_mods.erase(mod);
+        for (VkShaderModule m : {mod, twin, canvas})
+            g_march_blend_mods.erase(m);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_cards_mu);
+        g_fade_modules.erase(mod);
+        g_fade_block_mod.erase(mod);
     }
     {
         // Same reason. AMD's FidelityFX backend (X4's FSR 3) destroys each
@@ -9162,8 +9194,10 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
     }
     complog_forget_module(mod);
     ffx_forget_module(mod);
-    if (twin != VK_NULL_HANDLE)
-        d->DestroyShaderModule(device, twin, ac);
+    g_handles_forgotten.fetch_add(1, std::memory_order_relaxed);
+    for (VkShaderModule own : {twin, canvas, march_own})
+        if (own != VK_NULL_HANDLE)
+            d->DestroyShaderModule(device, own, ac);
     d->DestroyShaderModule(device, mod, ac);
 }
 
@@ -11001,9 +11035,37 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyPipeline(
         std::lock_guard<std::mutex> lock(g_mu);
         d = &g_devices.at(dispatch_key(device));
     }
-    if (g_mv) {
+    // Every map keyed by this pipeline forgets it (take 501, as in x4vr_DestroyShaderModule):
+    // a pipeline kept as a canvas one, or as X4's fog walk or preparation, had its handle
+    // handed back for another, which was then drawn on the canvas, or had its dispatch
+    // skipped or replaced by the march. The march's own copy of X4's walk goes with its own.
+    VkPipeline march_own = VK_NULL_HANDLE;
+    {
         std::lock_guard<std::mutex> lock(g_cb_mu);
         g_pipe_mv.erase(p);
+        g_pipe_canvas.erase(p);
+        g_pipe_desc.erase(p);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_march_mu);
+        g_march_pipes.erase(p);
+        g_fog_prep_pipes.erase(p);
+        if (auto x = g_march_x4pipe.find(p); x != g_march_x4pipe.end()) {
+            march_own = x->second;
+            g_march_x4pipe.erase(x);
+            g_march_pipes.erase(march_own);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_cards_mu);
+        g_fade_pipes.erase(p);
+        g_fade_block_pipe.erase(p);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_pose.mu);
+        g_pose.pipe_layout.erase(p);
+        if (march_own != VK_NULL_HANDLE)
+            g_pose.pipe_layout.erase(march_own);
     }
     {
         std::lock_guard<std::mutex> lock(g_comp_mu);
@@ -11031,6 +11093,9 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyPipeline(
         }
         d->DestroyPipeline(device, twin, ac);
     }
+    if (march_own != VK_NULL_HANDLE)
+        d->DestroyPipeline(device, march_own, ac);
+    g_handles_forgotten.fetch_add(1, std::memory_order_relaxed);
     d->DestroyPipeline(device, p, ac);
 }
 
@@ -20953,6 +21018,60 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateDevice(
     return VK_SUCCESS;
 }
 
+// What the layer still holds, keyed by X4's modules and pipelines: at the end of a program that
+// destroyed all of its own, every count is 0 (tests/run-multiview-render.sh, march-smoke). X4
+// keeps most of its until the process ends, so in a session they're what it never destroyed.
+static void handle_maps_report(const char *when) {
+    size_t v_orig, v_canvas, v_info, frag, marchm, marcho, prepm, blend, fadem, fadeb, cpipe, pdesc,
+        pmv, twins, marchp, marchop, prepp, fadep, fadebp, layouts;
+    {
+        std::lock_guard<std::mutex> l(g_variants.mu);
+        v_orig = g_variants.original.size();
+        v_canvas = g_variants.canvas.size();
+        v_info = g_variants.info.size();
+    }
+    {
+        std::lock_guard<std::mutex> l(g_mod_mu);
+        frag = g_mod_frag_patched.size();
+    }
+    {
+        std::lock_guard<std::mutex> l(g_march_mu);
+        marchm = g_march_mods.size();
+        marcho = g_march_x4mod.size();
+        prepm = g_fog_prep_mods.size();
+        blend = g_march_blend_mods.size();
+        marchp = g_march_pipes.size();
+        marchop = g_march_x4pipe.size();
+        prepp = g_fog_prep_pipes.size();
+    }
+    {
+        std::lock_guard<std::mutex> l(g_cards_mu);
+        fadem = g_fade_modules.size();
+        fadeb = g_fade_block_mod.size();
+        fadep = g_fade_pipes.size();
+        fadebp = g_fade_block_pipe.size();
+    }
+    {
+        std::lock_guard<std::mutex> l(g_cb_mu);
+        cpipe = g_pipe_canvas.size();
+        pdesc = g_pipe_desc.size();
+        pmv = g_pipe_mv.size();
+        twins = g_canvas_twin.size();
+    }
+    {
+        std::lock_guard<std::mutex> l(g_pose.mu);
+        layouts = g_pose.pipe_layout.size();
+    }
+    X4VR_LOG("handles (%s): held for X4's modules — twins %zu, canvas variants %zu, info %zu, "
+             "fragment-patched %zu, march %zu (its own copies %zu), fog preparation %zu, fog "
+             "blend %zu, cards %zu/%zu; for its pipelines — canvas %zu, canvas twins %zu, "
+             "multiview %zu, described %zu, march %zu (its own copies %zu), fog preparation %zu, "
+             "cards %zu/%zu, layouts %zu; %llu forgotten as X4 destroyed them",
+             when, v_orig, v_canvas, v_info, frag, marchm, marcho, prepm, blend, fadem, fadeb,
+             cpipe, twins, pmv, pdesc, marchp, marchop, prepp, fadep, fadebp, layouts,
+             (unsigned long long)g_handles_forgotten.load());
+}
+
 VKAPI_ATTR void VKAPI_CALL x4vr_DestroyDevice(
     VkDevice device, const VkAllocationCallbacks *ac) {
     // Task #59: the acceptance counters, then the objects. `seen` and
@@ -20976,6 +21095,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyDevice(
                              "being the whole set but does not prove it for "
                              "scenes this run never entered");
     }
+    handle_maps_report("final");
     if (pose_wanted() && g_pose.ready)
         pose_ring_report("final");
     if (pose_wanted() && g_pose.ready) {
