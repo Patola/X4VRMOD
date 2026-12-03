@@ -1535,3 +1535,18 @@ head-look adds to); the arrow keys put it back.
 ```
 X4VR_TAKE=503 X4VR_LOG=/tmp/x4vr-take503.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 504 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-03):** knob cleanup batch 2,
+the frame declaration (559b7f0's code, built as `e27c31d-dirty`): its five fixes are the only path, and
+each reported itself on (the in-turn correction caught 228 races and corrected 228; the pose ring shared
+no region). A normal play: 132 clicks, the map, encyclopedia, research, player info, docked, trading,
+crafting and options menus, X4's right-click menu, twelve external views, walking with five
+conversations, a save and a load, a normal quit. No FAIL, verdicts as take 503's. Frames were scarcer
+than in 503 (74.7 Hz of new content, median, against 93.3) because of where it walked: the long on-foot
+stretch from 448 s ran at 13-17 ms a frame, as take 497's did (12.9 ms on foot, median), and the early
+walk at 10-11 ms as 503's. PASS. Seen again: a conversation pitched the body down (to about -13 deg) and
+left it there.
+
+```
+X4VR_TAKE=504 X4VR_LOG=/tmp/x4vr-take504.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
