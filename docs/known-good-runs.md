@@ -1550,3 +1550,16 @@ left it there.
 ```
 X4VR_TAKE=504 X4VR_LOG=/tmp/x4vr-take504.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 506 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-03):** the body kept level on
+foot (1b65d96's code, built as `c71cabc-dirty`; issue #1's first case of X4 taking the camera). The injector read X4's settings from
+the served inputmap (mouse pitch not inverted, sensitivity 0.50, look keys 82/81). Arrow presses in the
+middle of levelling moves, several in a row, up to +67 deg: each move stopped for him (9 yields), and every
+episode ended level within 0.1 deg once he let go; two conversations left -15.8 and -11.5 deg, each
+levelled within a second of closing. No give-up, longest stretch past 3 deg off level 2.4 s. PASS. Patola:
+it came back level every time, the arrow keys and conversations combined. Take 505 (the same without
+1b65d96) FAILed: its arrows taught the leveller a reversed sign and it threw the body 61 deg the wrong way.
+
+```
+X4VR_TAKE=506 X4VR_LOG=/tmp/x4vr-take506.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
