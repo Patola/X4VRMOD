@@ -1522,3 +1522,16 @@ instead of the whole volume's saved nothing on either.
 ```
 X4VR_TAKE=502 X4VR_LOG=/tmp/x4vr-take502.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 503 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-03):** knob cleanup batch 1
+(e192397's code, built as `569ae24-dirty`), a normal play meant to touch every part of X4: 109 clicks,
+the map, research, player info, docked, trading, crafting and options menus, X4's right-click
+interaction menu, ten external views, walking with four conversations, a load (no save was written).
+No FAIL, and every verdict the scorer prints is the same as take 497's; at the end the layer held
+nothing of the modules and pipelines X4 had destroyed. PASS. Seen and noted for issue #1: a conversation
+on foot turned the body to the NPC and left forward pointing down after it (X4's body turn, which
+head-look adds to); the arrow keys put it back.
+
+```
+X4VR_TAKE=503 X4VR_LOG=/tmp/x4vr-take503.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
