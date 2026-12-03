@@ -150,224 +150,6 @@ void file_probe(const char *how, const char *path) {
                  "nothing about anything X4 opened after this point");
 }
 
-// ---- X4VR_CATPATCH: substitute archive bytes on the way out of read() ------
-//
-// Task #68. X4's free-look clamp lives in libraries/parameters.xml INSIDE
-// 08.cat/08.dat, and take 204 proved that raising it works -- via an
-// extension, which costs the savegame's `modified` flag. That flag exists to
-// stop mods that give an advantage from being equated with vanilla play. This
-// mod gives none, is Linux-only and niche, and Egosoft will not sign anything
-// built on an injector plus a Vulkan layer, so there is no legitimate way to
-// carry the change without tainting every user's saves.
-//
-// So: leave the archive alone on disk and substitute the bytes as X4 reads
-// them. The substitution is the SAME LENGTH -- `maxpitch="35" maxyaw="65"` ->
-// `maxpitch="70" maxyaw="85"` -- so no offset shifts, no .cat index rewrite,
-// and every other member stays exactly where it was.
-//
-// **Whether this is enough is the open question, and the reason it is a knob
-// rather than a default.** 08.cat carries an MD5 per member, and 08_sig.dat
-// carries a .sig blob per file. If X4 verifies at load and hashes what it
-// received, it will hash OUR bytes and mismatch. That is why the table can
-// carry the .cat's MD5 line too (kCatMd5* below): patch both and the archive
-// is self-consistent from X4's point of view. If signatures are checked as
-// well, this cannot win and the extension route is the only one left.
-//
-// Nothing is written to the player's install, which is the whole point.
-struct BytePatch {
-    const char *file;      // basename to match on open
-    long long offset;      // absolute, within that file
-    const char *from;
-    const char *to;
-    const char *env;       // extra knob this entry needs, or nullptr
-};
-
-// Offsets computed from 08.cat's index (a running sum of member sizes) against
-// this build of X4; `catpatch: MISS` in the log means the bytes were not what
-// was expected and NOTHING was substituted -- a version change, not a silent
-// wrong edit.
-const BytePatch kPatches[] = {
-    // libraries/parameters.xml, member offset 17604207 + 14573.
-    {"08.dat", 17618780LL, "maxpitch=\"35\" maxyaw=\"65\"",
-     "maxpitch=\"70\" maxyaw=\"85\"", nullptr},
-    // X4VR_CATPATCH_MD5: the member's MD5 in 08.cat's index, so the archive is
-    // self-consistent. Take 205b substituted the content and the save came
-    // back modified="1" against a byte-identical control run where the
-    // substitution silently did not fire -- so X4 verified what it read. This
-    // entry tests WHICH check caught it.
-    //
-    // Its own knob because it is one hypothesis, not an improvement: MD5 is
-    // trivially recomputable (this value took seconds), so it cannot be what
-    // protects the archive. X4 also opens every `_sig.cat`/`_sig.dat` at
-    // startup and 08_sig.dat holds `libraries/parameters.xml.sig`, 1024 bytes
-    // -- an RSA signature, which is what an anti-tamper check would use and
-    // which cannot be forged. If this entry does not clear the flag, that is
-    // the answer and the route is closed.
-    {"08.cat", 37267LL, "384543b4b1b4c30cc23dad489eccb130",
-     "9b40b775c51422f5b7e97b0bc0fb9664", "X4VR_CATPATCH_MD5"},
-};
-
-bool catpatch_on() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_CATPATCH");
-        return e && *e && *e != '0';
-    }();
-    return on;
-}
-
-std::mutex &catfd_mu() {
-    static std::mutex m;
-    return m;
-}
-std::map<int, std::string> &catfds() {
-    static std::map<int, std::string> &m = x4vr::immortal<std::map<int, std::string>>();
-    return m;
-}
-
-const char *basename_of(const char *path) {
-    const char *s = strrchr(path, '/');
-    return s ? s + 1 : path;
-}
-
-// Called from the open family: remember fds that name a file we patch.
-void catpatch_track(int fd, const char *path) {
-    if (!catpatch_on() || fd < 0 || !path)
-        return;
-    const char *b = basename_of(path);
-    for (const BytePatch &p : kPatches) {
-        if (strcmp(b, p.file) == 0) {
-            std::lock_guard<std::mutex> lock(catfd_mu());
-            catfds()[fd] = p.file;
-            return;
-        }
-    }
-}
-
-void catpatch_untrack(int fd) {
-    if (!catpatch_on())
-        return;
-    std::lock_guard<std::mutex> lock(catfd_mu());
-    catfds().erase(fd);
-}
-
-// ...and the same by FILE*, which is what X4 actually uses.
-//
-// Take 205b fired nothing: the fd hooks above were wired into open/open64/
-// openat, and X4 opens its archives with **fopen** -- `fileprobe: fopen(
-// ./08.dat)`, against 175 fopen calls and 2 open64 in that run. The fixture I
-// validated against used open()+read() directly, so it exercised a path X4
-// does not take, and take 203's fileprobe had already recorded which one it
-// does. A green test on the wrong door.
-//
-// Hooking read() alone would not have rescued it either: glibc's stdio calls
-// its own hidden alias rather than the interposable `read`, so fread never
-// reaches an LD_PRELOAD hook on it. The substitution has to happen at the
-// level X4 actually calls, which is fread.
-std::map<FILE *, std::string> &catfiles() {
-    static std::map<FILE *, std::string> &m = x4vr::immortal<std::map<FILE *, std::string>>();
-    return m;
-}
-
-void catpatch_track_file(FILE *f, const char *path) {
-    if (!catpatch_on() || !f || !path)
-        return;
-    const char *b = basename_of(path);
-    for (const BytePatch &p : kPatches) {
-        if (strcmp(b, p.file) == 0) {
-            std::lock_guard<std::mutex> lock(catfd_mu());
-            catfiles()[f] = p.file;
-            return;
-        }
-    }
-}
-
-// Rewrite whatever of this read overlaps a patch window. `start` is the file
-// offset the returned bytes begin at.
-void catpatch_apply_named(const std::string &file, void *buf, ssize_t n,
-                          long long start) {
-    if (!catpatch_on() || n <= 0)
-        return;
-    for (const BytePatch &p : kPatches) {
-        if (file != p.file)
-            continue;
-        if (p.env) {
-            const char *e = getenv(p.env);
-            if (!(e && *e && *e != '0'))
-                continue;
-        }
-        const long long len = (long long)strlen(p.from);
-        const long long lo = p.offset, hi = p.offset + len;
-        if (start >= hi || start + n <= lo)
-            continue;
-        // Overlap. Only substitute the part of the window this read covers,
-        // because X4 is free to split it across two reads.
-        for (long long i = 0; i < len; i++) {
-            const long long abs = lo + i;
-            if (abs < start || abs >= start + n)
-                continue;
-            uint8_t *dst = (uint8_t *)buf + (abs - start);
-            // Verified before written: if the byte is not what the table
-            // expects, the offsets belong to a different build of X4 and
-            // substituting would corrupt whatever is really there.
-            if (*dst != (uint8_t)p.from[i]) {
-                static bool said = false;
-                if (!said) {
-                    said = true;
-                    X4VR_LOG("catpatch: MISS at %s+%lld — expected '%c', found "
-                             "'%c'. Offsets are for another build of X4; "
-                             "NOTHING substituted",
-                             p.file, abs, p.from[i], *dst);
-                }
-                return;
-            }
-            *dst = (uint8_t)p.to[i];
-        }
-        // Every hit, up to a bound, not just the first. If X4 reads the window
-        // more than once -- say a verification pass and then a parse -- that
-        // is visible here and only here, and it would be the one seam worth
-        // knowing about. Take 205b logged a single 144 KB page-aligned read
-        // covering the whole member, but it was capped at one report so the
-        // count was never established.
-        static std::atomic<int> hits{0};
-        const int k = hits.fetch_add(1);
-        if (k < 8)
-            X4VR_LOG("catpatch: hit #%d %s+%lld '%s' -> '%s' (read %lld..%lld)"
-                     " — the archive on disk is UNTOUCHED; if the save still "
-                     "comes back modified, X4 verified what it read (#68)",
-                     k + 1, p.file, p.offset, p.from, p.to, start, start + n);
-        else if (k == 8)
-            X4VR_LOG("catpatch: 8 hits reported, further ones silent");
-    }
-}
-
-void catpatch_apply(int fd, void *buf, ssize_t n, long long start) {
-    if (!catpatch_on() || n <= 0)
-        return;
-    std::string file;
-    {
-        std::lock_guard<std::mutex> lock(catfd_mu());
-        auto it = catfds().find(fd);
-        if (it == catfds().end())
-            return;
-        file = it->second;
-    }
-    catpatch_apply_named(file, buf, n, start);
-}
-
-void catpatch_apply_file(FILE *f, void *buf, ssize_t n, long long start) {
-    if (!catpatch_on() || n <= 0)
-        return;
-    std::string file;
-    {
-        std::lock_guard<std::mutex> lock(catfd_mu());
-        auto it = catfiles().find(f);
-        if (it == catfiles().end())
-            return;
-        file = it->second;
-    }
-    catpatch_apply_named(file, buf, n, start);
-}
-
 // ---- X4VR_PARAMSCAN: find the clamp AFTER X4 has parsed it ----------------
 //
 // Task #68's one remaining honest route. Read-substitution is closed: X4
@@ -398,9 +180,7 @@ struct ScanHit {
 // The element's own text, exactly as parameters.xml carries it. Same length
 // in and out, so nothing around it moves.
 const char kElemFrom[] = "maxpitch=\"35\" maxyaw=\"65\"";
-const char kElemTo[]   = "maxpitch=\"70\" maxyaw=\"85\"";
 const size_t kElemLen = sizeof(kElemFrom) - 1;
-static_assert(sizeof(kElemFrom) == sizeof(kElemTo), "same length");
 
 bool paramscan_on() {
     static const bool on = [] {
@@ -531,9 +311,7 @@ void paramscan_run() {
     close(memfd);
     X4VR_LOG("paramscan: %zu (200,500) anchor(s) examined, %zu \"maxyaw\" "
              "string(s) in memory", anchors, strhits.size());
-    // The element text, and the patch if this run asked for one.
-    const char *pe = getenv("X4VR_PARAMPATCH");
-    const bool want_patch = pe && *pe && *pe != '0';
+    // The element text.
     X4VR_LOG("paramscan: %zu copy/copies of '%s' in writable memory%s",
              elemhits.size(), kElemFrom,
              elemhits.empty() ? " — the text route is CLOSED for this build"
@@ -549,26 +327,6 @@ void paramscan_run() {
                     ctx[c] = '.';
             X4VR_LOG("paramscan: elem @%p  ...%s...", (void *)elemhits[i], ctx);
         }
-    }
-    if (want_patch && !elemhits.empty()) {
-        size_t done = 0;
-        for (uintptr_t a : elemhits) {
-            // Verified before written, exactly as the archive patch is: only
-            // memory that still reads as the expected text is touched.
-            if (memcmp((const void *)a, kElemFrom, kElemLen) != 0)
-                continue;
-            memcpy((void *)a, kElemTo, kElemLen);
-            done++;
-        }
-        X4VR_LOG("paramscan: PATCHED %zu of %zu copy/copies in place. X4's "
-                 "FILES ARE UNTOUCHED and its integrity check already ran on "
-                 "the real bytes — this only rewrites text this process is "
-                 "holding. Whether it has any effect depends on X4 re-reading "
-                 "it, which take 208 is what tests",
-                 done, elemhits.size());
-    } else if (!elemhits.empty()) {
-        X4VR_LOG("paramscan: not patched — set X4VR_PARAMPATCH=1 to rewrite "
-                 "them");
     }
     for (size_t i = 0; i < strhits.size() && i < 4; i++)
         X4VR_LOG("paramscan: \"maxyaw\" @%p — X4 kept the parsed text, which "
@@ -779,16 +537,12 @@ FILE *open_patched_config(const char *path, bool hide_steer_line) {
              x4vr::get_tag(xml, "res_height").c_str(),
              getenv("X4VR_FOV") ? "fov from X4VR_FOV"
                                 : "fov from the profile, not this run");
-    // Same reasoning as fov: state the effective value every run, overridden or
-    // not. This one decides whether X4 draws the radar as a flat screen-space
-    // element or on the cockpit's target monitor, and a run that changed the
-    // routing without recording it could not be told from one that did not.
-    X4VR_LOG("config: effective separateRadar=%s (%s) — 0 routes the radar to "
+    // The player's radar routing, said every run: it decides whether X4 draws the radar as a
+    // flat screen-space element or on the cockpit's target monitor. (X4VR_SEPARATE_RADAR,
+    // which served one of its own, went in the knob cleanup of 2026-12-03.)
+    X4VR_LOG("config: effective separateRadar=%s (the player's) — 0 routes the radar to "
              "the cockpit target monitor, 1 to the flat element",
-             x4vr::get_tag(xml, "separateRadar").c_str(),
-             getenv("X4VR_SEPARATE_RADAR")
-                 ? "from X4VR_SEPARATE_RADAR"
-                 : "from the profile, not this run");
+             x4vr::get_tag(xml, "separateRadar").c_str());
     // Anti-aliasing and, since X4 9.00, the upscaler in its own tag. Neither is
     // cosmetic: the temporal modes jitter the projection into the eye shear's
     // own slots. A run that changed either must say so, or a broken stereo
@@ -1308,15 +1062,9 @@ __attribute__((constructor)) static void x4vr_inject_init() {
 // generations declare identical argument lists, and the return value is
 // forwarded opaquely rather than interpreted.
 //
-// Logging is unconditional; the halving is behind X4VR_HALVE_WINDOW, so one
-// run answers both "does X4 ask this" and "does answering differently work".
-bool halve_window() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_HALVE_WINDOW");
-        return e && *e && *e != '0';
-    }();
-    return on;
-}
+// Logged only. Halving the answer (X4VR_HALVE_WINDOW, take 40) broke menu clicks and map hover
+// and left the render at 2816, which is how the window was found to be X4's input space; the
+// halving went in the knob cleanup of 2026-12-03.
 
 bool this_is_the_game() {
     static const bool yes = [] {
@@ -1331,14 +1079,13 @@ bool this_is_the_game() {
 
 // Reports at most a handful of lines: X4 asks every frame, and the answer is
 // only interesting when it changes.
-void note_window_size(const char *fn, int w, int h, bool halved) {
+void note_window_size(const char *fn, int w, int h) {
     static int last_w = -1, last_h = -1;
     if (w == last_w && h == last_h)
         return;
     last_w = w;
     last_h = h;
-    X4VR_LOG("sdl: %s -> %dx%d%s (pid %d)", fn, w, h,
-             halved ? " (HALVED from the real window)" : "", getpid());
+    X4VR_LOG("sdl: %s -> %dx%d (pid %d)", fn, w, h, getpid());
 }
 
 // Which display server X4 is actually talking to.
@@ -1677,41 +1424,6 @@ std::atomic<bool> g_key_raw_seen{getenv("X4VR_HEADLOOK_RAW") != nullptr};
 // One command, available from the first day, would have shown that the
 // instrument could not work. Check the symbol is imported before drawing any
 // conclusion from a silent hook.
-// ---------------------------------------------------------------------------
-// The input fold (task #19).
-//
-// X4 renders one eye; the compositor draws that frame twice, side by side, and
-// gamescope centres X4's W-wide surface in the 2W-wide display. So an element
-// X4 draws at `x_x4` appears on screen at `x_x4` and `x_x4 + W`, while the
-// pointer -- confined to the surface -- reaches X4 as `x_sdl = x_screen - W/2`,
-// measured at take 89 as exactly `0…1407` for W = 1408.
-//
-// The consequence is that pointing *at* an element never selects it: the input
-// box straddles the seam, covering the right half of one copy and the left half
-// of the other. To hover the station drawn at 251 you must put the pointer at
-// 955.
-//
-//     x_x4 = (x_sdl + W/2) mod W
-//
-// undoes it. Coverage is complete rather than merely better: folding the full
-// `0…W-1` yields `W/2…W-1` together with `0…W/2-1`, which is X4's whole frame,
-// each element reachable by pointing at whichever of its two copies is nearer.
-//
-// **The fold is its own inverse**, since applying it twice adds W and W ≡ 0.
-// That is what makes `SDL_WarpMouseInWindow` safe to route through the same
-// function: X4 warps to a logical position, the shim folds it to the real one,
-// and the position X4 reads back folds to what it asked for. A separate inverse
-// would be a second thing to keep in step with this one.
-//
-// Off by default. This changes where every click lands, so it gets proven
-// against a run with it off before it becomes the default.
-bool input_fold() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_INPUT_FOLD");
-        return e && *e && *e != '0';
-    }();
-    return on;
-}
 
 // X4's own window width, captured from the calls it makes rather than assumed.
 // gamescope asks for the same information about its own 2816-wide surface, so
@@ -1722,9 +1434,7 @@ std::atomic<int> g_x4_win_h{0};
 
 // Mouse-look. X4 switches the pointer to relative mode when it takes the
 // camera, and in that mode positions are not what it steers by -- it integrates
-// xrel/yrel, which the fold must never touch. Folding a position X4 is ignoring
-// would be harmless; folding one it is not would not be, and the flag costs a
-// hook X4 already calls.
+// xrel/yrel. The flag costs a hook X4 already calls.
 std::atomic<bool> g_relative_mouse{false};
 
 // The channel itself. One instance per process; the layer resolves the accessor
@@ -1779,13 +1489,7 @@ bool headlook_key_held() {
 // x4vr::headlook_code(); SDL_SCANCODE_F13 is 104 and X4's INPUT_KEYCODE_F13 is
 // the same physical key. Declared here rather than included, because this file
 // deliberately has no SDL headers -- SDL2 and SDL3 share this process tree.
-int headlook_scancode() {
-    static const int sc = [] {
-        const char *e = getenv("X4VR_HEADLOOK_SCANCODE");
-        return e && *e ? atoi(e) : 104; // SDL_SCANCODE_F13
-    }();
-    return sc;
-}
+int headlook_scancode() { return 104; } // SDL_SCANCODE_F13
 
 } // namespace
 
@@ -1793,17 +1497,10 @@ int headlook_scancode() {
 // what the layer draws and what X4 hit-tests are the same number by
 // construction rather than by two paths agreeing.
 //
-// **Publishes the value X4 receives, fold included.** The first version here
-// published the raw SDL position instead, reasoning that the fold is a
-// flatscreen ergonomic and the channel should not carry a workaround it
-// replaces. That had it backwards. The field means "where in X4's frame does X4
-// believe the pointer is", and when the fold is on, that *is* the folded value
-// -- X4 never sees the other one. Publishing the raw position would put the
-// drawn cursor 704 px from the button it activates, with both features working
-// exactly as designed.
-//
-// So the two compose instead of conflicting, and the invariant is structural:
-// whatever number leaves this function for X4 is the number the layer draws at.
+// **Publishes the value X4 receives.** The field means "where in X4's frame does X4 believe
+// the pointer is", so the invariant is structural: whatever number leaves this function for X4
+// is the number the layer draws at. (Task #19's input fold, gone in the knob cleanup of
+// 2026-12-03, rewrote the position on the way to X4, and this had to publish its result.)
 void publish_cursor(float x, float y, bool visible) {
     x4vr::Shared *s = x4vr_shared_state();
     const uint32_t start = s->seq.load(std::memory_order_relaxed);
@@ -1974,48 +1671,6 @@ void hide_sdl_cursor() {
              (int)ok);
 }
 
-// The origin term is the display x at which X4's surface starts, because the
-// fold is really `x_x4 = (x_sdl + origin) mod W` -- undoing "where on the
-// display is this pointer" back to "where in X4's frame".
-//
-// It defaults to W/2, and that default encodes a geometry rather than a law:
-// a 2W-wide side-by-side composite with X4's W-wide surface centred in it,
-// which is what this project runs. **1408x1408 is this machine's convenience,
-// not the mod's.** An eye is whatever size the headset asks for, it need not
-// be square, and it will differ per user -- so W is read from the
-// SDL_GetWindowSize calls X4 makes, and the origin is overridable rather than
-// computed from an assumed layout.
-//
-// X4VR_INPUT_FOLD_ORIGIN sets it explicitly for any composite that is not
-// centred-2W. Only x is folded: a side-by-side layout duplicates horizontally,
-// so y is 1:1. An over-under layout would need the same treatment on y, and
-// would be a change here rather than a different value.
-int fold_origin(int w) {
-    static const int forced = [] {
-        const char *e = getenv("X4VR_INPUT_FOLD_ORIGIN");
-        return e && *e ? atoi(e) : -1;
-    }();
-    return forced >= 0 ? forced : w / 2;
-}
-
-float fold_x(float x) {
-    const int w = g_x4_win_w.load(std::memory_order_relaxed);
-    if (!input_fold() || w <= 1 || g_relative_mouse.load(std::memory_order_relaxed))
-        return x;
-    const int origin = fold_origin(w);
-    float f = fmodf(x + (float)origin, (float)w);
-    if (f < 0.f)
-        f += (float)w;
-    static bool said = false;
-    if (!said) {
-        said = true;
-        X4VR_LOG("sdl: input fold ON — x_x4 = (x_sdl + %d) mod %d "
-                 "(W from X4's own window; origin %s)",
-                 origin, w,
-                 getenv("X4VR_INPUT_FOLD_ORIGIN") ? "forced" : "assumed W/2");
-    }
-    return f;
-}
 
 // The question is the *range* X4 is handed, so measure the range.
 //
@@ -2194,8 +1849,7 @@ void note_key_event(const Sdl3KeyEvent *k, const char *via, int action) {
     (void)ours;
 }
 
-// Take 368: each button press where X4 receives it (after the fold, so in
-// X4's window pixels) and its offset from the window's centre -- the centred
+// Take 368: each button press where X4 receives it (in X4's window pixels) and its offset from the window's centre -- the centred
 // pointer X4's pick and its HUD hit-test read -- so a press that did nothing
 // can be placed against where the element was drawn.
 void note_button_press(const Sdl3MouseEvent *e) {
@@ -2242,8 +1896,6 @@ void note_mouse_event(const Sdl3MouseEvent *e) {
     // stays at the wall -- you are pushing against something. If instead the
     // pointer is free and Wayland just stops sending events once it is off the
     // surface, motion ceases entirely and x freezes because nothing updates it.
-    //
-    // Raw SDL values: the fold is applied by the callers *after* this runs.
     if (is_motion) {
         const int w = g_x4_win_w.load(std::memory_order_relaxed);
         if (w > 1) {
@@ -8514,11 +8166,8 @@ int SDL_GetWindowSize(void *win, int *w, int *h) {
     note_window(win);
     static auto real_fn = real<int (*)(void *, int *, int *)>("SDL_GetWindowSize");
     int r = real_fn(win, w, h);
-    const bool cut = halve_window() && this_is_the_game() && w && *w > 1;
-    if (cut)
-        *w /= 2;
     if (w && h)
-        note_window_size("SDL_GetWindowSize", *w, *h, cut);
+        note_window_size("SDL_GetWindowSize", *w, *h);
     if (w && *w > 1 && this_is_the_game())
         g_x4_win_w.store(*w, std::memory_order_relaxed);
     if (h && *h > 1 && this_is_the_game())
@@ -8530,11 +8179,8 @@ int SDL_GetWindowSizeInPixels(void *win, int *w, int *h) {
     static auto real_fn =
         real<int (*)(void *, int *, int *)>("SDL_GetWindowSizeInPixels");
     int r = real_fn(win, w, h);
-    const bool cut = halve_window() && this_is_the_game() && w && *w > 1;
-    if (cut)
-        *w /= 2;
     if (w && h)
-        note_window_size("SDL_GetWindowSizeInPixels", *w, *h, cut);
+        note_window_size("SDL_GetWindowSizeInPixels", *w, *h);
     return r;
 }
 
@@ -8597,9 +8243,6 @@ bool SDL_WaitEvent(void *event) {
             note_key_event((const Sdl3KeyEvent *)e, "wait", -1);
         if (e->type >= SDL_EV_MOUSE_MOTION && e->type <= SDL_EV_MOUSE_UP) {
             note_mouse_event(e);
-            // Position only. xrel/yrel are deltas and a fold of a delta is
-            // meaningless -- it is also what X4 steers the camera by.
-            e->x = fold_x(e->x);
             if (e->type == SDL_EV_MOUSE_DOWN)
                 note_button_press(e);
         }
@@ -8621,12 +8264,7 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t minType,
     static auto real_fn =
         real<int (*)(void *, int, int, uint32_t, uint32_t)>("SDL_PeepEvents");
     int n = real_fn(events, numevents, action, minType, maxType);
-    // SDL_ADDEVENT=0, SDL_PEEKEVENT=1, SDL_GETEVENT=2. Fold only on GET.
-    //
-    // A peek leaves the event in the queue, so folding there and again when it
-    // is finally fetched would apply the transform twice -- and because the
-    // fold is its own inverse, that lands exactly back on the unfolded value.
-    // The fix would silently do nothing, which is the worst way for it to fail.
+    // SDL_ADDEVENT=0, SDL_PEEKEVENT=1, SDL_GETEVENT=2.
     // #33 is driven from here rather than from SDL_GetKeyboardState: take 118
     // showed X4 imports that and never calls it, while this drain runs every
     // input poll. Outside the `n > 0` test on purpose -- head-look must keep
@@ -8651,8 +8289,7 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t minType,
     }
     const bool consuming = action == 2;
     // Counted ONLY on GET. A peek leaves the event in the queue and X4 would be
-    // credited with receiving it twice -- the same trap the fold below is
-    // guarded against, one field over.
+    // credited with receiving it twice.
     int ours_this_drain = 0;
     if (n > 0 && events && this_is_the_game()) {
         for (int i = 0; i < n; i++) {
@@ -8708,8 +8345,6 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t minType,
             }
             if (e->type >= SDL_EV_MOUSE_MOTION && e->type <= SDL_EV_MOUSE_UP) {
                 note_mouse_event(e);
-                if (consuming)
-                    e->x = fold_x(e->x);
                 if (consuming && e->type == SDL_EV_MOUSE_DOWN)
                     note_button_press(e);
                 // While head-look is steering, X4 is in mouselook and reads
@@ -8782,11 +8417,7 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t minType,
 // the pointer rather than only reading motion events. Whatever space this
 // returns is the space X4 hit-tests in, which is exactly what the shim has to
 // rewrite -- so this is where task #19 will act, not on the event stream.
-// X4 recentres the pointer for mouse-look. Routed through the same fold, which
-// works because the fold is an involution: X4 asks for a logical position, the
-// real pointer goes to the place that folds back to it, and the value X4 reads
-// next is the one it asked for. Using a separately-derived inverse here would
-// be a second expression to keep in step with fold_x, and they would drift.
+// X4 recentres the pointer for mouse-look.
 // X4 builds its cursors here. Captured rather than merely counted, because the
 // shim has to draw *this* image -- a cursor of our own would not match, and X4
 // varies it by context (Patola: a small blue hollow cross on the map, an arrow
@@ -9006,7 +8637,7 @@ void SDL_WarpMouseInWindow(void *win, float x, float y) {
     if (this_is_the_game() && !g_steer_warping.load(std::memory_order_relaxed) &&
         n.fetch_add(1, std::memory_order_relaxed) < 20)
         X4VR_LOG("sdl: X4 warped the pointer to %.0f,%.0f", x, y);
-    real_fn(win, this_is_the_game() ? fold_x(x) : x, y);
+    real_fn(win, x, y);
 }
 
 // ------------------------------------------------ the controller census (#71)
@@ -9296,17 +8927,14 @@ void pad_report() {
     }
 }
 
-// Tracked so fold_x can stand down during mouse-look. Passed through untouched:
-// the shim has no business changing whether X4 grabs the pointer, only where it
-// believes the pointer is.
+// Tracked, for mouse-look. Passed through untouched: the shim has no business changing whether
+// X4 grabs the pointer, only where it believes the pointer is.
 bool SDL_SetWindowRelativeMouseMode(void *win, bool enabled) {
     static auto real_fn =
         real<bool (*)(void *, bool)>("SDL_SetWindowRelativeMouseMode");
     if (this_is_the_game()) {
         g_relative_mouse.store(enabled, std::memory_order_relaxed);
-        X4VR_LOG("sdl: relative mouse mode %s (fold %s)",
-                 enabled ? "ON" : "off",
-                 enabled ? "stands down" : "applies");
+        X4VR_LOG("sdl: relative mouse mode %s", enabled ? "ON" : "off");
     }
     return real_fn(win, enabled);
 }
@@ -9316,9 +8944,7 @@ uint32_t SDL_GetMouseState(float *x, float *y) {
     const uint32_t buttons = real_fn(x, y);
     if (this_is_the_game()) {
         note_extent("GetMouseState", x ? *x : 0.f, y ? *y : 0.f);
-        if (x)
-            *x = fold_x(*x);
-        // After the fold, so what is published is what X4 is about to read.
+        // What is published is what X4 is about to read.
         publish_cursor(x ? *x : 0.f, y ? *y : 0.f,
                        !g_relative_mouse.load(std::memory_order_relaxed));
         hide_sdl_cursor();
@@ -9398,7 +9024,6 @@ int open(const char *path, int flags, ...) {
     }
     {
         const int fd = real_open(path, flags, mode);
-        catpatch_track(fd, path);
         return fd;
     }
 }
@@ -9429,7 +9054,6 @@ int open64(const char *path, int flags, ...) {
     }
     {
         const int fd = real_open64(path, flags, mode);
-        catpatch_track(fd, path);
         return fd;
     }
 }
@@ -9460,7 +9084,6 @@ int openat(int dirfd, const char *path, int flags, ...) {
     }
     {
         const int fd = real_openat(dirfd, path, flags, mode);
-        catpatch_track(fd, path);
         return fd;
     }
 }
@@ -9603,7 +9226,6 @@ FILE *fopen(const char *path, const char *mode) {
     }
     {
         FILE *f = real_fopen(path, mode);
-        catpatch_track_file(f, path);
         return f;
     }
 }
@@ -9655,125 +9277,9 @@ FILE *fopen64(const char *path, const char *mode) {
     }
     {
         FILE *f = real_fopen64(path, mode);
-        catpatch_track_file(f, path);
         return f;
     }
 }
 
 } // extern "C"
 
-// ---- the read family, for X4VR_CATPATCH (task #68) -------------------------
-//
-// Only fds that named a file in the patch table do any work; every other read
-// pays one map lookup behind a static bool, and with the knob off, nothing at
-// all. X4 reads its archives constantly, so this stays on the cheap path.
-//
-// The file offset is recovered AFTER the read rather than before: lseek to the
-// current position and subtract what was returned. One extra syscall on
-// tracked fds only, and it cannot race with the read it describes the way a
-// before-and-after pair could.
-extern "C" ssize_t read(int fd, void *buf, size_t count) {
-    static auto real_read = real<ssize_t (*)(int, void *, size_t)>("read");
-    const ssize_t n = real_read(fd, buf, count);
-    if (n > 0 && catpatch_on()) {
-        static auto real_lseek = real<off_t (*)(int, off_t, int)>("lseek");
-        const off_t here = real_lseek(fd, 0, SEEK_CUR);
-        if (here >= n)
-            catpatch_apply(fd, buf, n, (long long)here - n);
-    }
-    return n;
-}
-
-extern "C" ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
-    static auto real_pread =
-        real<ssize_t (*)(int, void *, size_t, off_t)>("pread");
-    const ssize_t n = real_pread(fd, buf, count, offset);
-    if (n > 0)
-        catpatch_apply(fd, buf, n, (long long)offset);
-    return n;
-}
-
-extern "C" ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
-    static auto real_pread64 =
-        real<ssize_t (*)(int, void *, size_t, off64_t)>("pread64");
-    const ssize_t n = real_pread64(fd, buf, count, offset);
-    if (n > 0)
-        catpatch_apply(fd, buf, n, (long long)offset);
-    return n;
-}
-
-extern "C" int close(int fd) {
-    static auto real_close = real<int (*)(int)>("close");
-    catpatch_untrack(fd);
-    return real_close(fd);
-}
-
-// X4 may map the archive instead of reading it. If it does, the substitution
-// above never fires and the take would read as "X4 verified our bytes" when in
-// truth it never saw them. Logged so that case is distinguishable.
-extern "C" void *mmap(void *addr, size_t len, int prot, int flags, int fd,
-                      off_t off) {
-    static auto real_mmap =
-        real<void *(*)(void *, size_t, int, int, int, off_t)>("mmap");
-    void *p = real_mmap(addr, len, prot, flags, fd, off);
-    if (catpatch_on() && fd >= 0 && p != MAP_FAILED) {
-        bool tracked = false;
-        {
-            std::lock_guard<std::mutex> lock(catfd_mu());
-            tracked = catfds().count(fd) != 0;
-        }
-        if (tracked) {
-            static bool said = false;
-            if (!said) {
-                said = true;
-                X4VR_LOG("catpatch: X4 MMAPPED a patched archive (len %zu off "
-                         "%lld) — read() substitution does not cover mmap, so "
-                         "this run cannot say whether the bytes were seen",
-                         len, (long long)off);
-            }
-        }
-    }
-    return p;
-}
-
-// ---- the stdio read family, which is the one X4 uses -----------------------
-//
-// Position is taken AFTER the call with ftello and the byte count subtracted,
-// so a short read is described correctly and there is no before/after pair to
-// race. fread returns ITEMS, not bytes.
-extern "C" size_t fread(void *buf, size_t size, size_t n, FILE *f) {
-    static auto real_fread =
-        real<size_t (*)(void *, size_t, size_t, FILE *)>("fread");
-    const size_t got = real_fread(buf, size, n, f);
-    if (got && size && catpatch_on()) {
-        const long long bytes = (long long)got * (long long)size;
-        const off_t here = ftello(f);
-        if (here >= bytes)
-            catpatch_apply_file(f, buf, (ssize_t)bytes,
-                                (long long)here - bytes);
-    }
-    return got;
-}
-
-extern "C" size_t fread_unlocked(void *buf, size_t size, size_t n, FILE *f) {
-    static auto real_fru =
-        real<size_t (*)(void *, size_t, size_t, FILE *)>("fread_unlocked");
-    const size_t got = real_fru(buf, size, n, f);
-    if (got && size && catpatch_on()) {
-        const long long bytes = (long long)got * (long long)size;
-        const off_t here = ftello(f);
-        if (here >= bytes)
-            catpatch_apply_file(f, buf, (ssize_t)bytes,
-                                (long long)here - bytes);
-    }
-    return got;
-}
-
-extern "C" int fclose(FILE *f) {
-    static auto real_fclose = real<int (*)(FILE *)>("fclose");
-    if (catpatch_on() && f) {
-        std::lock_guard<std::mutex> lock(catfd_mu());
-        catfiles().erase(f);
-    }
-    return real_fclose(f);
-}

@@ -7,11 +7,10 @@
  * against its own list; keep the two in step. */
 {
   global:
-    /* files: the config/content/inputmap forks, the archive patch */
-    fopen; fopen64; fclose; fread; fread_unlocked;
+    /* files: the config/content/inputmap forks */
+    fopen; fopen64;
     access; __xstat; __xstat64; __lxstat;
     open; open64; openat; openat64;
-    read; pread; pread64; close; mmap;
     /* the environment watch, the gamescope socket log */
     setenv; putenv; unsetenv; connect;
     /* SDL3: input, cursor, window, pads */

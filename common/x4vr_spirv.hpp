@@ -5377,148 +5377,6 @@ inline uint32_t patch_compute_index_offset(
     return (uint32_t)chains.size();
 }
 
-/// Turns X4's volumetric fog composite into a passthrough. **Diagnostic only.**
-///
-/// **KNOWN TOO COARSE — take 63. Do not reuse without tightening it first.**
-/// The signature below (declares a SubpassData image *and* samples a 3D one)
-/// matches `mod-0182`, which take 63's own join shows bound to *nine* passes:
-/// the main geometry passes rp #13/#16/#23 and all five depth-only shadow
-/// passes. It is a general-purpose shader whose 3D sample is not the fog
-/// volume, and zeroing it turned every 3D scene black, leaving only the HUD.
-///
-/// The measurement still succeeded — `#57`'s layer difference came back
-/// bit-stable, which was the question — but the run was visually broken and
-/// that was avoidable. Being bound to the fog pass is not the same as being
-/// bound *only* to it, and I read the first as the second.
-///
-/// To tighten: require the 3D sample's result to feed the composite's shape —
-/// component 3 into an OpVectorTimesScalar and components 0..2 into the OpFAdd
-/// that consumes it. That is the fog composite specifically, rather than
-/// "samples a 3D texture and happens to also have a subpass input".
-///
-/// The fog pass computes `OUT = scene * fog.a + fog.rgb`, where `fog` is a
-/// froxel volume built by compute. Forcing that one sample to vec4(0,0,0,1)
-/// leaves `OUT = scene * 1 + 0` -- the pass still runs, still reads its subpass
-/// input, still writes its attachment, and the frame graph is untouched. Only
-/// the term under test disappears.
-///
-/// It answers one question and no others: is the difference between the two
-/// eyes in the HDR buffer *produced* by the fog composite, or merely *carried*
-/// through it? Take 62 established that the froxel coordinate is not the
-/// differentiator -- toggling the matrix that feeds it moved the lift by under
-/// 1% -- which is what makes "carrier" a live possibility and this test worth
-/// a run. If the eyes still differ with the fog term gone, the source is
-/// upstream, among the other five passes that write the same image.
-///
-/// Refuses unless the module both declares a SubpassData image and samples a
-/// 3D one. That pair is the structural signature of X4's fog family: 8 of the
-/// 409 dumped modules match, and every module bound to the fog pass is among
-/// them. Identifying by structure rather than by serial is deliberate --
-/// module serials are per-run, so a hardcoded list would silently rot.
-///
-/// A refusal leaves the module byte-identical, which the offline suite asserts.
-inline bool patch_fragment_disable_fog(std::vector<uint32_t> &code) {
-    std::vector<Inst> insts;
-    if (!iterate(code, insts))
-        return false;
-
-    // Dim: 2 = 3D, 6 = SubpassData. Both are read from OpTypeImage word 3.
-    std::unordered_set<uint32_t> img3d;
-    bool has_subpass = false;
-    uint32_t t_float = 0, t_v4float = 0;
-    for (const auto &in : insts) {
-        const uint32_t *w = &code[in.start];
-        if (in.op == OpTypeImage && in.len >= 4) {
-            if (w[3] == 2u)
-                img3d.insert(w[1]);
-            else if (w[3] == 6u)
-                has_subpass = true;
-        } else if (in.op == OpTypeFloat && in.len >= 3 && w[2] == 32u &&
-                   !t_float) {
-            t_float = w[1];
-        }
-    }
-    if (!has_subpass || img3d.empty() || !t_float)
-        return false;
-    for (const auto &in : insts) {
-        const uint32_t *w = &code[in.start];
-        if (in.op == OpTypeVector && in.len >= 4 && w[2] == t_float &&
-            w[3] == 4u) {
-            t_v4float = w[1];
-            break;
-        }
-    }
-    if (!t_v4float)
-        return false;
-
-    // Follow the chain from the 3D image type to the sample that uses it:
-    // OpTypeImage -> OpLoad (result type is the image) -> OpSampledImage ->
-    // OpImageSample*. Walking it is what keeps this off the module's *other*
-    // samples -- mod-0368 has two OpImageSampleExplicitLod and only one of
-    // them is the fog lookup. Rewriting both would have disabled something
-    // unrelated and made the measurement unreadable.
-    std::unordered_set<uint32_t> load3d, si3d;
-    for (const auto &in : insts) {
-        const uint32_t *w = &code[in.start];
-        if (in.op == OpLoad && in.len >= 4 && img3d.count(w[1]))
-            load3d.insert(w[2]);
-    }
-    for (const auto &in : insts) {
-        const uint32_t *w = &code[in.start];
-        if (in.op == OpSampledImage && in.len >= 4 && load3d.count(w[3]))
-            si3d.insert(w[2]);
-    }
-    std::unordered_set<size_t> targets;
-    for (size_t i = 0; i < insts.size(); i++) {
-        const auto &in = insts[i];
-        const uint32_t *w = &code[in.start];
-        if ((in.op == OpImageSampleExplicitLod ||
-             in.op == OpImageSampleImplicitLod) &&
-            in.len >= 5 && si3d.count(w[3]) && w[1] == t_v4float)
-            targets.insert(i);
-    }
-    if (targets.empty())
-        return false;
-
-    // Two float constants, appended to the declarations rather than reused.
-    // Duplicate OpConstants of the same value are legal, and searching for an
-    // existing one would have to match the bit pattern rather than the name --
-    // the same trap that made the "19 modules" count wrong.
-    uint32_t bound = code[3];
-    const uint32_t c_zero = bound++, c_one = bound++;
-    std::vector<uint32_t> consts;
-    const float f0 = 0.0f, f1 = 1.0f;
-    uint32_t b0, b1;
-    memcpy(&b0, &f0, 4);
-    memcpy(&b1, &f1, 4);
-    emit(consts, OpConstant, {t_float, c_zero, b0});
-    emit(consts, OpConstant, {t_float, c_one, b1});
-
-    // Rebuild: constants go in before the first function, each fog sample
-    // becomes an OpCompositeConstruct keeping its original result id, so every
-    // downstream use stays valid without touching a single other instruction.
-    std::vector<uint32_t> out(code.begin(), code.begin() + 5);
-    bool placed = false;
-    for (size_t i = 0; i < insts.size(); i++) {
-        const auto &in = insts[i];
-        const uint32_t *w = &code[in.start];
-        if (!placed && in.op == OpFunction) {
-            out.insert(out.end(), consts.begin(), consts.end());
-            placed = true;
-        }
-        if (targets.count(i))
-            emit(out, OpCompositeConstruct,
-                 {t_v4float, w[2], c_zero, c_zero, c_zero, c_one});
-        else
-            out.insert(out.end(), code.begin() + in.start,
-                       code.begin() + in.start + in.len);
-    }
-    if (!placed)
-        return false; // no function body: nothing to disable, change nothing
-    out[3] = bound;
-    code.swap(out);
-    return true;
-}
 
 /// What a compute module is, for the layer's compute instrument
 /// (X4VR_COMPLOG, take 379): its workgroup size, every named resource with
@@ -5897,10 +5755,9 @@ inline bool patch_fragment_force_block_uint(std::vector<uint32_t> &code,
     if (loads_out)
         *loads_out = (uint32_t)targets.size();
 
-    // Reuse an existing constant when there is one. `patch_fragment_disable_fog`
-    // appends unconditionally and its comment explains why -- matching a FLOAT
-    // means matching a bit pattern. An unsigned integer literal is one word and
-    // compares exactly, so that hazard does not apply here.
+    // Reuse an existing constant when there is one. Matching a FLOAT constant would mean
+    // matching a bit pattern; an unsigned integer literal is one word and compares exactly,
+    // so that hazard does not apply here.
     uint32_t bound = code[3], c_val = 0;
     for (const auto &[id, t] : const_type)
         if (t == t_uint && const_val[id] == value) {
@@ -6036,9 +5893,8 @@ inline bool is_nebula_fade(float near_start, float far_end) {
 //
 // Only X4's blend: the module must name U_pass (the blend's dynamic switch) and sample a
 // 3D image loaded from a constant element 39 of an image array -- X4's tonemap also
-// samples a 3D image after a subpass input (its colour table, element 51), which the
-// older fog recogniser (patch_fragment_disable_fog) took too. Exactly one such sample, or
-// nothing is changed.
+// samples a 3D image after a subpass input (its colour table, element 51), which task #22's
+// fog recogniser, gone since, took too. Exactly one such sample, or nothing is changed.
 struct FogApplyReport {
     const char *why = "";
 };

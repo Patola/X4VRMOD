@@ -36,14 +36,14 @@ x4vr_GetInstanceProcAddr x4vr_GetDeviceProcAddr
 "
 else
     # injector/x4vr_inject.map is the other copy of this list; keep the two in
-    # step. The read family (read pread pread64 close mmap fread
-    # fread_unlocked fclose) and connect were interposed for years without
-    # being checked here.
+    # step. connect was interposed for years without being checked here. The
+    # read family (read pread pread64 close mmap fread fread_unlocked fclose)
+    # served only the archive patch, and left with it (2026-12-03): every read
+    # X4 makes no longer passes through the injector.
     REQUIRED="
-fopen fopen64 fclose fread fread_unlocked
+fopen fopen64
 access __xstat __xstat64 __lxstat
 open open64 openat openat64
-read pread pread64 close mmap
 setenv putenv unsetenv connect
 SDL_GetWindowSize SDL_GetWindowSizeInPixels
 SDL_PeepEvents SDL_WaitEvent SDL_PumpEvents

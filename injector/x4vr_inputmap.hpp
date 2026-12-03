@@ -52,13 +52,7 @@ namespace x4vr {
 // codes -- INPUT_KEYCODE_J_CONTROL, INPUT_MOUSEBUTTON_MIDDLE_SHIFT -- so
 // picking one of those would mean holding the modifier too, which is the exact
 // problem the rebind exists to avoid.
-inline const char *headlook_code() {
-    static const char *code = [] {
-        const char *e = getenv("X4VR_HEADLOOK_KEY");
-        return (e && *e) ? e : "INPUT_KEYCODE_F13";
-    }();
-    return code;
-}
+inline const char *headlook_code() { return "INPUT_KEYCODE_F13"; }
 
 // True if `path`'s basename is inputmap.xml or inputmap_<N>.xml. X4 keeps five
 // numbered profiles alongside the active one and we do not know from here

@@ -1827,7 +1827,6 @@ inline bool fog_ray_per_eye() {
 // Task #22 measurement only. Counts modules whose volumetric fog composite was
 // forced to a passthrough, to separate "the fog produces the difference between
 // the eyes" from "the fog carries a difference made upstream".
-std::atomic<uint64_t> g_fog_disabled{0};
 // Task #76. Expected to reach exactly 4 -- the four copy_gamma permutations the
 // offline census names -- so the teardown line below is a standing check on the
 // signature rather than a progress report.
@@ -2702,13 +2701,6 @@ void credit_draw(VkCommandBuffer cb) {
     }
 }
 
-// Set by the submit-time patch when X4VR_TEST_VERIFY=1: the block we wrote
-// zeros into, checked again at present time. If it is no longer zero, X4
-// rewrote the constants after our patch (a timing problem we can fix). If
-// it is still zero yet the image is fine, the GPU is reading a different
-// copy of the data (an indirection we must find).
-float *g_verify_ptr = nullptr;
-
 // Frame pacing, reported as percentiles rather than an average.
 //
 // Gate 3 of docs/phase4b-test-plan.md needs a number that survives being
@@ -2767,19 +2759,6 @@ void frame_flush() {
     // afterwards, because both restart at 1.
     if (g_active)
         frame_timing(g_track.frame);
-    if (g_verify_ptr && (g_track.frame % 120) == 0) {
-        const x4vr::Mat4 vp = x4vr::load(g_verify_ptr + x4vr::kViewProjection);
-        bool still_zero = true;
-        for (float f : vp.m)
-            if (f != 0.0f)
-                still_zero = false;
-        X4VR_LOG("VERIFY frame %llu: block we zeroed at submit is %s at "
-                 "present (m0=%.4f m5=%.4f)",
-                 (unsigned long long)g_track.frame,
-                 still_zero ? "STILL ZERO -> GPU reads elsewhere"
-                            : "REWRITTEN by X4 -> timing problem",
-                 vp.m[0], vp.m[5]);
-    }
     if (g_track.credit.empty())
         return;
     // winner = the most-drawn view slot this frame (the main camera)
@@ -2896,12 +2875,6 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyBuffer(
 // thing that sets it -- so the mirror was silently building layer-0 twins, a
 // no-op that would have passed every step-A gate and surfaced two steps later as
 // an unexplained mono frame.
-// Restore the pre-take-73 mirror, which substituted layer 1 for any doubled
-// image whether or not anything had written it.
-const bool g_mirror_all_layer1 = [] {
-    const char *e = getenv("X4VR_MIRROR_ALL_LAYER1");
-    return e && *e && *e != '0';
-}();
 
 // Does layer 1 of this view's image ever get written?
 //
@@ -2951,8 +2924,6 @@ const bool g_mirror_all_layer1 = [] {
 enum class Layer1State { Written, Shared, Unknown };
 
 Layer1State layer1_state(VkImageView v, uint32_t *serial_out) {
-    if (g_mirror_all_layer1)
-        return Layer1State::Written;
     std::lock_guard<std::mutex> lock(g_img_mu);
     auto it = g_views.find(v);
     if (it == g_views.end())
@@ -3610,13 +3581,6 @@ const bool g_mask_tonemap = [] {
 // compositor still blits layer 0 into both halves). Three knobs for three
 // separate claims, deliberately, so a run cannot report a stereo frame it has
 // not earned.
-// Report the eye extent for a surface that declines to state one, so X4's
-// render size stops being its window size. See the long note on
-// x4vr_GetPhysicalDeviceSurfaceCapabilitiesKHR.
-const bool g_fake_extent = [] {
-    const char *e = getenv("X4VR_FAKE_EXTENT");
-    return e && *e && *e != '0';
-}();
 
 // Mask every all-LDR pass, not just the ones a heuristic calls "the present".
 //
@@ -4371,13 +4335,8 @@ void mv_report(const char *when) {
                          "is a mono pass, so layer 1 holds only the clear "
                          "value. NOT a defect: layer1_state() reads it as "
                          "Shared and the mirror keeps view 1 on layer 0. Costs "
-                         "memory only%s.",
-                         when, e.first,
-                         g_mirror_all_layer1
-                             ? " — BUT X4VR_MIRROR_ALL_LAYER1 is set, which "
-                               "defeats that guard and WILL sample the cleared "
-                               "layer"
-                             : "");
+                         "memory only.",
+                         when, e.first);
             } else if (e.second.masked.empty() && e.second.unmasked.empty()) {
                 // NOT the same claim as the line above, and the difference is
                 // the whole point of seeding: no render pass wrote this image.
@@ -4782,17 +4741,14 @@ void canvas_report(const char *when) {
 // nothing is a wasted live run. It also made the suite's negative case pass
 // vacuously: with no output at all, "found no per-eye slots" and "never ran"
 // were the same string.
-// The two knobs that edit X4's OWN shading rather than our per-view sampling,
-// reported unconditionally and from OUTSIDE any gate.
+// What edits X4's OWN shading rather than our per-view sampling, reported unconditionally and
+// from OUTSIDE any gate.
 //
-// **The fog line used to live inside bindless_report(), whose first statement
-// returns unless a bindless knob is on.** Its comment claimed it was "reported
-// unconditionally, including the 0" and it was not: a run with
-// X4VR_DISABLE_FOG=1 and the bindless knobs off printed nothing at all, so
-// "fog still on" and "fog disabled and it changed nothing" -- the two readings
-// the line exists to separate -- were still indistinguishable. Found while
-// wiring #76, whose report had inherited the same gate and produced the same
-// silence in the harness.
+// **A fog line once lived inside bindless_report(), whose first statement returns unless a
+// bindless knob is on**, and a run with the knob it reported (task #22's fog passthrough, gone
+// in the knob cleanup of 2026-12-03) and the bindless knobs off printed nothing at all. Found
+// while wiring #76, whose report had inherited the same gate and produced the same silence in
+// the harness.
 //
 // This is the take-173 failure once more: two unrelated features on one gate,
 // with no log line saying so. The comment three functions down says exactly
@@ -4831,11 +4787,6 @@ static void march_gpu_report(const char *when) {
 }
 
 void shader_knob_report(const char *when) {
-    // Zeros included. A line that only appears when the knob fired cannot tell
-    // "the knob did nothing" from "the run predates the knob".
-    X4VR_LOG("fog %s: volumetric composite forced to passthrough in %llu "
-             "module(s) (offline: 8 of 409 match the fog signature)",
-             when, (unsigned long long)g_fog_disabled.load());
     if (fog_march_on()) {
         if (fog_march_on())
             X4VR_LOG("fog march %s: %llu dispatch(es) of our march (%ux%u rays, %u depths), %llu "
@@ -7698,30 +7649,6 @@ VkResult create_shader_module_inner(
         }
     }
 
-    // Task #22 measurement: make X4's volumetric fog a passthrough.
-    //
-    // Deliberately outside the bindless gate above -- this is an experiment
-    // about X4's own rendering, not about our per-view sampling, and silently
-    // doing nothing because an unrelated knob was off is how a control run
-    // ends up measuring something other than what it claims.
-    //
-    // Value-based, like every other knob here. X4VR_STEREO was presence-based
-    // once, so X4VR_STEREO=0 *enabled* the shear and take 50's control worked
-    // only because the variable was omitted entirely. Never again by accident.
-    //
-    // Placed before the twin snapshot below on purpose: the unsheared twin must
-    // carry the same fog treatment, or the passes that take the twin would keep
-    // the fog while the rest lost it, and the measurement would be unreadable.
-    if (const char *fg = getenv("X4VR_DISABLE_FOG"); fg && *fg && *fg != '0') {
-        if (x4vr::spv::patch_fragment_disable_fog(code)) {
-            const uint64_t n = ++g_fog_disabled;
-            if (n <= 8)
-                X4VR_LOG("fog passthrough #%llu: volumetric composite forced to "
-                         "scene*1+0 — DIAGNOSTIC, not a fix",
-                         (unsigned long long)n);
-        }
-    }
-
     // ------------------------------------------------------ task #76 / #57
     //
     // Force X4's own UI-composition switch, so `copy_gamma.frag.glsl` emits the
@@ -7803,12 +7730,7 @@ VkResult create_shader_module_inner(
     // `|| hudless_patched`, and NOT by folding #76 into `frag_patched`. That
     // flag is reported as "index-offset APPLIED" at pipeline creation, so
     // setting it from an unrelated patch would make an instrument name a
-    // transform that never ran. Same reason the fog knob is not folded in --
-    // though note the fog knob then reaches neither this snapshot nor the
-    // recreate condition below, so X4VR_DISABLE_FOG only takes effect on
-    // modules that some OTHER patch also touched. Pre-existing, harmless in
-    // practice because the fog modules all sample the bindless heap, and left
-    // alone here rather than fixed in a commit about something else.
+    // transform that never ran.
     std::vector<uint32_t> frag_only;
     if (frag_patched || hudless_patched || march_patched)
         frag_only = code;
@@ -11149,23 +11071,10 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_BindBufferMemory(VkDevice device,
     return r;
 }
 
-// Read (and optionally perturb) the main view block just before the GPU
-// consumes it. Submit time is the correct moment: X4 has finished its CPU
+// Read the main view block just before the GPU consumes it. Submit time is the correct moment: X4 has finished its CPU
 // writes for this frame, and the command buffers that read the block have
 // already been recorded, so the winning slot for this frame is known.
 void patch_view_before_submit() {
-    static const float ox = [] {
-        const char *e = getenv("X4VR_TEST_EYE_X");
-        return e ? (float)atof(e) : 0.0f;
-    }();
-    static const float oy = [] {
-        const char *e = getenv("X4VR_TEST_EYE_Y");
-        return e ? (float)atof(e) : 0.0f;
-    }();
-    static const float oz = [] {
-        const char *e = getenv("X4VR_TEST_EYE_Z");
-        return e ? (float)atof(e) : 0.0f;
-    }();
     static const bool dump = [] {
         const char *e = getenv("X4VR_DUMP_MATRICES");
         return e && *e && *e != '0';
@@ -11174,7 +11083,7 @@ void patch_view_before_submit() {
     // where the camera blocks are reached at all, so a debug knob that did not
     // open this gate would set nothing and report nothing -- which is take
     // 224's failure exactly, and the one this file now names on its way out.
-    if (ox == 0.0f && oy == 0.0f && oz == 0.0f && !dump && !csm_debug_enabled()) {
+    if (!dump && !csm_debug_enabled()) {
         // Say so, once. Take 224 was spent on a report that could not fire:
         // this walk is gated here, and its absence from the log was
         // indistinguishable from "the instrument is broken" or "this build
@@ -11190,8 +11099,8 @@ void patch_view_before_submit() {
         static bool said = false;
         if (!said) {
             said = true;
-            X4VR_LOG("proj: camera walk OFF — needs X4VR_DUMP_MATRICES=1 (or an "
-                     "X4VR_TEST_EYE_* offset). No proj CAMERA/VIEW/SHADOW line "
+            X4VR_LOG("proj: camera walk OFF — needs X4VR_DUMP_MATRICES=1 (or "
+                     "X4VR_CSM_DEBUG). No proj CAMERA/VIEW/SHADOW line "
                      "can appear in this run, so nothing here speaks to the "
                      "camera fields, the cascades, or #70");
         }
@@ -12001,169 +11910,8 @@ void patch_view_before_submit() {
         }
 
     }
-
-    if (ox == 0.0f && oy == 0.0f && oz == 0.0f)
-        return;
-    if (major == x4vr::Major::Unknown)
-        return; // refuse to guess
-
-    // X4VR_TEST_PERIOD=<seconds>: alternate the offset on/off so a single
-    // run shows both viewpoints. The menu background scene is randomised per
-    // launch, so comparing across runs proves nothing; comparing within one
-    // run does.
-    static const double period = [] {
-        const char *e = getenv("X4VR_TEST_PERIOD");
-        return e ? atof(e) : 0.0;
-    }();
-    if (period > 0.0) {
-        timespec ts{};
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        const double t = ts.tv_sec + ts.tv_nsec * 1e-9;
-        if (((long)(t / period)) % 2 == 0)
-            return; // "off" half of the cycle: leave X4's camera alone
-    }
-
-    // X4VR_TEST_ZAP=vp|view|proj — destroy one matrix outright. A blunt but
-    // decisive probe of whether the geometry actually consumes this block:
-    // if zeroing it does not change the image, the vertex path is getting
-    // its transform from somewhere else (e.g. per-object constants).
-    static const char *zap = getenv("X4VR_TEST_ZAP");
-    if (zap && *zap) {
-        x4vr::Mat4 zero{};
-        if (!strcmp(zap, "survey")) {
-            // Walk every block of the arena and report the ones that look
-            // like real view constants. The main camera is identified by a
-            // perspective projection whose aspect matches the swapchain and
-            // (unlike the block draw-crediting picks) a non-identity view.
-            static bool surveyed = false;
-            if (!surveyed) {
-                surveyed = true;
-                auto bb = g_track.buf_binding.find(best->buffer);
-                auto sz = g_track.ubo_buffers.find(best->buffer);
-                auto mp = (bb != g_track.buf_binding.end())
-                              ? g_track.mapped.find(bb->second.memory)
-                              : g_track.mapped.end();
-                if (mp != g_track.mapped.end() && mp->second.ptr &&
-                    sz != g_track.ubo_buffers.end()) {
-                    uint8_t *base = (uint8_t *)mp->second.ptr +
-                                    (bb->second.offset - mp->second.offset);
-                    const uint32_t nblocks =
-                        (uint32_t)(sz->second / x4vr::kViewBlockBytes);
-                    X4VR_LOG("SURVEY of %u blocks in arena %p:", nblocks,
-                             (void *)best->buffer);
-                    for (uint32_t b = 0; b < nblocks; b++) {
-                        float *pb = (float *)(base + (size_t)b *
-                                              x4vr::kViewBlockBytes);
-                        x4vr::Mat4 v = x4vr::load(pb + x4vr::kView);
-                        x4vr::Mat4 pr = x4vr::load(pb + x4vr::kProjection);
-                        const bool view_ok =
-                            std::fabs(v.m[15] - 1.0f) < 1e-3f;
-                        const bool proj_ok =
-                            std::fabs(pr.m[15]) < 1e-4f &&
-                            std::fabs(std::fabs(pr.m[11]) - 1.0f) < 1e-3f &&
-                            std::fabs(pr.m[0]) > 1e-6f;
-                        if (!view_ok || !proj_ok)
-                            continue;
-                        uint32_t cred = 0;
-                        for (auto &[sl, n] : g_track.credit)
-                            if (sl.buffer == best->buffer &&
-                                sl.offset == (VkDeviceSize)b *
-                                                 x4vr::kViewBlockBytes)
-                                cred = n;
-                        const bool ident =
-                            std::fabs(v.m[0] - 1.0f) < 1e-4f &&
-                            std::fabs(v.m[5] - 1.0f) < 1e-4f &&
-                            std::fabs(v.m[12]) < 1e-4f &&
-                            std::fabs(v.m[13]) < 1e-4f &&
-                            std::fabs(v.m[14]) < 1e-4f;
-                        X4VR_LOG("  blk %3u draws=%4u view=%s trans=(%.1f,%.1f,%.1f) "
-                                 "proj m0=%.4f m5=%.4f aspect=%.3f near=%.3f",
-                                 b, cred, ident ? "IDENTITY" : "real   ",
-                                 v.m[12], v.m[13], v.m[14], pr.m[0], pr.m[5],
-                                 pr.m[0] != 0.0f ? pr.m[5] / pr.m[0] : 0.0f,
-                                 pr.m[14]);
-                    }
-                }
-            }
-            return;
-        }
-        if (!strcmp(zap, "arena")) {
-            // Zero the WHOLE arena buffer, not just one block. If the image
-            // still renders, this buffer is not consumed by the GPU at all
-            // and our identification of the view arena is wrong.
-            auto bb = g_track.buf_binding.find(best->buffer);
-            auto sz = g_track.ubo_buffers.find(best->buffer);
-            if (bb != g_track.buf_binding.end() && sz != g_track.ubo_buffers.end()) {
-                auto mp = g_track.mapped.find(bb->second.memory);
-                if (mp != g_track.mapped.end() && mp->second.ptr) {
-                    uint8_t *base = (uint8_t *)mp->second.ptr +
-                                    (bb->second.offset - mp->second.offset);
-                    memset(base, 0, (size_t)sz->second);
-                    static bool once1 = false;
-                    if (!once1) {
-                        once1 = true;
-                        X4VR_LOG("TEST: zeroing ENTIRE arena buffer %p (%llu bytes)",
-                                 (void *)best->buffer,
-                                 (unsigned long long)sz->second);
-                    }
-                }
-            }
-            return;
-        }
-        if (!strcmp(zap, "arena")) {
-            // Zero the WHOLE arena buffer, not just one block. If the image
-            // still renders, this buffer is not consumed by the GPU at all
-            // and our identification of the view arena is wrong.
-            auto bb = g_track.buf_binding.find(best->buffer);
-            auto sz = g_track.ubo_buffers.find(best->buffer);
-            if (bb != g_track.buf_binding.end() && sz != g_track.ubo_buffers.end()) {
-                auto mp = g_track.mapped.find(bb->second.memory);
-                if (mp != g_track.mapped.end() && mp->second.ptr) {
-                    uint8_t *base = (uint8_t *)mp->second.ptr +
-                                    (bb->second.offset - mp->second.offset);
-                    memset(base, 0, (size_t)sz->second);
-                    static bool once1 = false;
-                    if (!once1) {
-                        once1 = true;
-                        X4VR_LOG("TEST: zeroing ENTIRE arena buffer %p (%llu bytes)",
-                                 (void *)best->buffer,
-                                 (unsigned long long)sz->second);
-                    }
-                }
-            }
-            return;
-        }
-        if (!strcmp(zap, "vp"))
-            x4vr::store(blk + x4vr::kViewProjection, zero);
-        else if (!strcmp(zap, "view"))
-            x4vr::store(blk + x4vr::kView, zero);
-        else if (!strcmp(zap, "proj"))
-            x4vr::store(blk + x4vr::kProjection, zero);
-        g_verify_ptr = blk;
-        static bool once = false;
-        if (!once) {
-            once = true;
-            X4VR_LOG("TEST: zapping %s of block at %p (draws=%u)", zap,
-                     (void *)blk, best_n);
-        }
-        return;
-    }
-
-    // Shift the camera and rebuild every matrix derived from the view.
-    const x4vr::Mat4 proj = x4vr::load(blk + x4vr::kProjection);
-    const x4vr::Mat4 view2 = x4vr::offset_camera(view, major, ox, oy, oz);
-    x4vr::store(blk + x4vr::kView, view2);
-    x4vr::store(blk + x4vr::kViewProjection, x4vr::mul(proj, view2, major));
-    x4vr::Mat4 vinv;
-    if (x4vr::invert(view2, vinv))
-        x4vr::store(blk + x4vr::kViewInverse, vinv);
 }
 
-// X4VR_TEST_HAMMER=1 — continuously zero M_viewprojection in every known
-// view block from a background thread. This is a race-based oracle: if the
-// GPU ever reads these blocks, hammering them at ~10 kHz is guaranteed to
-// corrupt the image. If the image stays pristine, the blocks we identified
-// are not what the visible geometry consumes, and no amount of careful
 // The eye size this run expects, in one place.
 //
 // It used to be the compiled `X4VR_SBS_WIDTH/2 x X4VR_SBS_HEIGHT` at every use,
@@ -12187,25 +11935,6 @@ VkExtent2D expected_eye() {
         return v;
     }();
     return e;
-}
-
-// timing on our side would have helped.
-void hammer_thread() {
-    X4VR_LOG("TEST: hammer thread started");
-    for (;;) {
-        {
-            std::lock_guard<std::mutex> lock(g_track.mu);
-            for (auto &[slot, n] : g_track.credit) {
-                (void)n;
-                if (float *blk = slot_host_ptr(slot)) {
-                    x4vr::Mat4 zero{};
-                    x4vr::store(blk + x4vr::kViewProjection, zero);
-                    x4vr::store(blk + x4vr::kProjection, zero);
-                }
-            }
-        }
-        usleep(100);
-    }
 }
 
 // Defined next to the probe state, which is declared further down.
@@ -12397,9 +12126,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
                      "only because it is what X4 asks the window to be, and "
                      "anything else that resizes the window — "
                      "gamescope --force-windows-fullscreen, a compositor, a "
-                     "titlebar — overrides it. If the window has to stay at "
-                     "display width for input, X4VR_FAKE_EXTENT=1 offers the "
-                     "render size through the surface instead.",
+                     "titlebar — overrides it.",
                      ci->imageExtent.width, ci->imageExtent.height,
                      // expected_eye(), not the compiled constant. The test
                      // three lines above uses expected_eye(); this message used
@@ -12770,8 +12497,9 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_GetPhysicalDeviceSurfaceCapabilities2KHR(
 // leaving the window alone -- and if it does not, then X4 ignores the surface
 // entirely and this whole comment, in both its versions, was fiction.
 //
-// X4VR_FAKE_EXTENT=1 is that experiment. Reporting half of a real extent (the
-// original design, for a surface that states a size) is kept separate below.
+// Take thirty-nine ran that experiment (X4VR_FAKE_EXTENT, gone in the knob cleanup of
+// 2026-12-03): X4 asked for the window's width all the same, so it never consults the surface.
+// Reporting half of a real extent, for a surface that states a size, is what remains below.
 VKAPI_ATTR VkResult VKAPI_CALL x4vr_GetPhysicalDeviceSurfaceCapabilitiesKHR(
     VkPhysicalDevice phys, VkSurfaceKHR surface,
     VkSurfaceCapabilitiesKHR *caps) {
@@ -12816,31 +12544,6 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_GetPhysicalDeviceSurfaceCapabilitiesKHR(
                  caps->minImageExtent.height, caps->maxImageExtent.width,
                  caps->maxImageExtent.height, surface_wsi(surface),
                  (int)getpid());
-    }
-    if (was == 0xFFFFFFFFu && g_fake_extent) {
-        // Invent the answer the surface declined to give. Nothing is being
-        // halved here -- there was no number to halve; we are supplying the
-        // eye extent so that X4 has a source for its render size other than
-        // its window, which we need to keep at display width for input.
-        // expected_eye(), not the compiled constant: X4VR_RES is what the
-        // launcher tells X4 to render, and offering a different number here
-        // would make the surface lever and the config lever disagree about the
-        // eye in the same run. Latent until now only because this path needs
-        // X4VR_FAKE_EXTENT=1, which is off by default -- and the SPLIT OFF
-        // message above recommends exactly that knob, so a person following
-        // the advice with a non-default X4VR_RES would have been handed the
-        // wrong extent by the fix.
-        const VkExtent2D fe = expected_eye();
-        caps->currentExtent.width = fe.width;
-        caps->currentExtent.height = fe.height;
-        if (note_halved_surface(surface))
-            X4VR_LOG("sbs: surface %p had no preferred extent — reporting "
-                     "%ux%u (the eye) so the render size stops following the "
-                     "window. If X4 still asks for the window width, it does "
-                     "not consult the surface at all.",
-                     (void *)surface, caps->currentExtent.width,
-                     caps->currentExtent.height);
-        return r;
     }
     if (was == 0xFFFFFFFFu || was < 2) {
         forget_halved_surface(surface);
@@ -20995,10 +20698,6 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateDevice(
         } else {
             X4VR_LOG("sbs: could not resolve every entry point — composite off");
         }
-    }
-    if (const char *h = getenv("X4VR_TEST_HAMMER"); h && *h && *h != '0') {
-        static std::thread &t = x4vr::immortal<std::thread>(hammer_thread);
-        t.detach();
     }
 #ifdef X4VR_HAVE_OPENXR
     // g_vr, not rt.ok(): the physical-device comparison is worth logging even
