@@ -4800,6 +4800,36 @@ void canvas_report(const char *when) {
 static uint64_t forward_latches(); // defined beside the latch
 
 
+// The march's GPU time a dispatch, by kind: at first present, every 30 s, and at the end -- a
+// session ended by Alt-F4 still leaves the newest (take 501 left none, its levels untimed).
+static void march_gpu_report(const char *when) {
+    if (!g_march_timer.on()) {
+        X4VR_LOG("fog march %s: GPU time — OFF: %s", when, g_march_timer_why.c_str());
+        return;
+    }
+    std::string row;
+    static const char *const kKind[8] = {
+        "V (X4's own walk)", "A (our march)", "B (our march)",
+        "X4's volume_base", "X4's volume_point", "X4's volume_shad",
+        "ours at Medium", "ours at Low"};
+    for (uint32_t k = 0; k < 8; k++) {
+        const std::vector<float> v = g_march_timer.sorted(k);
+        char t[160];
+        if (v.empty())
+            snprintf(t, sizeof t, "%s%s: none timed", k ? "; " : "", kKind[k]);
+        else
+            snprintf(t, sizeof t, "%s%s: median %.3f ms, p90 %.3f, max %.3f, %zu "
+                     "timed", k ? "; " : "", kKind[k], v[v.size() / 2],
+                     v[(size_t)(0.9 * (v.size() - 1))], v.back(), v.size());
+        row += t;
+    }
+    X4VR_LOG("fog march %s: GPU time a dispatch — %s; %llu not timed (ring full), "
+             "%llu never came back, %llu stale", when, row.c_str(),
+             (unsigned long long)g_march_timer.skipped(),
+             (unsigned long long)g_march_timer.lost(),
+             (unsigned long long)g_march_timer.stale());
+}
+
 void shader_knob_report(const char *when) {
     // Zeros included. A line that only appears when the knob fired cannot tell
     // "the knob did nothing" from "the run predates the knob".
@@ -4822,30 +4852,8 @@ void shader_knob_report(const char *when) {
                      g_march_setup_sent.load() ? "sent" : "NOT sent",
                      (unsigned long long)g_march_clears.load());
         if (fog_march_on()) {
-            if (!g_march_timer.on()) {
-                X4VR_LOG("fog march %s: GPU time — OFF: %s", when, g_march_timer_why.c_str());
-            } else {
-                std::string row;
-                static const char *const kKind[8] = {
-                    "V (X4's own walk)", "A (our march)", "B (our march)",
-                    "X4's volume_base", "X4's volume_point", "X4's volume_shad",
-                    "ours at Medium", "ours at Low"};
-                for (uint32_t k = 0; k < 8; k++) {
-                    const std::vector<float> v = g_march_timer.sorted(k);
-                    char t[160];
-                    if (v.empty())
-                        snprintf(t, sizeof t, "%s%s: none timed", k ? "; " : "", kKind[k]);
-                    else
-                        snprintf(t, sizeof t, "%s%s: median %.3f ms, p90 %.3f, max %.3f, %zu "
-                                 "timed", k ? "; " : "", kKind[k], v[v.size() / 2],
-                                 v[(size_t)(0.9 * (v.size() - 1))], v.back(), v.size());
-                    row += t;
-                }
-                X4VR_LOG("fog march %s: GPU time a dispatch — %s; %llu not timed (ring full), "
-                         "%llu never came back, %llu stale", when, row.c_str(),
-                         (unsigned long long)g_march_timer.skipped(),
-                         (unsigned long long)g_march_timer.lost(),
-                         (unsigned long long)g_march_timer.stale());
+            march_gpu_report(when);
+            if (g_march_timer.on()) {
                 X4VR_LOG("fog march %s: over %.0f ms on the GPU — X4's walk %llu, ours %llu (A) "
                          "and %llu (B), at Medium %llu, at Low %llu, X4's preparation %llu",
                          when, (double)x4vr::GpuTimer::kSlowMs,
@@ -15534,6 +15542,14 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_QueuePresentKHR(
     // screen (take 492, The Void). One stale frame at most, and nothing in a frame with fog.
     if (fog_march_on()) {
         g_march_timer.present();
+        {
+            static auto last = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last >= std::chrono::seconds(30)) {
+                last = now;
+                march_gpu_report("periodic");
+            }
+        }
         // The slow ones (after take 495's rare 4 ms): each with its frame, so the log's
         // times around it say what was happening.
         for (const auto &sl : g_march_timer.drain_slow()) {

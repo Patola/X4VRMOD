@@ -5770,7 +5770,8 @@ def main(path):
         for ln in re.findall(r"fog march final: (over \d+ ms on the GPU — .*)$", text, re.M)[-1:]:
             print(f"fogmarch {ln}")
         # After take 490 (every phase at the 90 fps cap): the march's GPU stopwatch.
-        gpu = re.findall(r"fog march final: GPU time a dispatch — (.*)$", text, re.M)
+        # The final line, or the newest periodic one when the session didn't end (Alt-F4).
+        gpu = re.findall(r"fog march (?:periodic|final): GPU time a dispatch — (.*)$", text, re.M)
         goff = re.findall(r"fog march (?:final|periodic): GPU time — OFF: (.*)$", text, re.M)
         # X4's Volumetric Fog setting sizes the march (2026-12-02): the levels as they changed,
         # and each level's own stopwatch.
