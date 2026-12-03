@@ -360,9 +360,9 @@ struct RenderedEye {
 };
 static RenderedEye g_reye;
 
-// X4VR_DECLARE_RENDERED_POS=1 — declare the position we rendered from instead
-// of the one the headset is at. Off by default: it changes what the compositor
-// is told on every frame, and no take has judged it.
+// The position declared is the one we rendered from, not the one the headset is at (#75's
+// position half; take 233). X4VR_DECLARE_RENDERED_POS switched it on until the knob cleanup
+// of 2026-12-03, and every take since 233 ran it.
 // X4VR_HEAD_6DOF=1 -- the head's position in the cockpit through X4's own
 // camera (x4vr_head6.hpp): the layer publishes the offset, the injector
 // writes it, the layer declares what was written. X4VR_HEAD_6DOF_MAX is the
@@ -386,12 +386,7 @@ struct Head6Now {
 };
 static Head6Now g_head6;
 
-static bool declare_rendered_pos() {
-    static const bool on = x4vr::env_on("X4VR_DECLARE_RENDERED_POS", false);
-    return on;
-}
-
-// **Task #75's ORIENTATION half.** `X4VR_DECLARE_RENDERED_POS` above only ever
+// **Task #75's ORIENTATION half.** The rendered position above only ever
 // fixed the position, and its own log line says so; the orientation kept
 // declaring `cam_yaw_deg`, which is the head-look servo's COMMAND and not the
 // angle X4's camera actually held when it drew the pixels.
@@ -413,74 +408,14 @@ static bool declare_rendered_pos() {
 // deg to 4.64 and read as "still jitters", refuting a correct hypothesis. See
 // [[three-fixes-one-unmeasured-number]].
 //
-// So this reads X4's camera HERE, on the submitting thread, at submission time,
-// rather than taking the injector's copy from a tick up to 35 ms old.
-// X4VR_DECLARE_RENDERED_ROT_AB=<seconds> alternates the two arms in ONE run,
-// starting in the CONTROL arm. Patola's eye is reliable for a switch within a
-// run and not for a magnitude remembered from an earlier one, so a two-run
-// comparison would be the weaker instrument even though it is the easier one to
-// write. #73 was closed exactly this way.
-//
-// The switch is itself visible when the head is moving: the declaration jumps
-// by 0.2*(head - x4), which is ~0.1 deg standing still and ~5 deg mid-turn.
-// That snap is the phase change, not the defect, and the handover says so.
-// 0 = off (declare the servo command), 1 = the sample taken AT SUBMIT (what
-// take 278 ran), 2 = the sample taken AT THE FIRST RENDER PASS.
-//
-// **Take 279 says 2.** Measured over 23201 clean frames: declaring the submit
-// sample beats the command (p90 over all frames 0.21x the gain error, because
-// it is exact in 76% of frames where the command is wrong in nearly all of
-// them) but it is NOT clean -- in the other 24% X4's camera steps between draw
-// and submit and the declaration is off by a FULL camera step, p90 6.658 deg
-// against a gain error of 6.555. Those are the same number because the servo's
-// command is what makes the camera step, so step size and gain error are one
-// quantity seen at two points in the loop.
-//
-// The atdraw sample removes that residual by construction: it IS the camera the
-// draws were recorded against.
-//
-// 1 is kept rather than replaced so take 278's arm stays reproducible at this
-// tag. Silently redefining what =1 means would make its log incomparable.
-static int declare_rendered_rot_mode() {
-    static const int m = [] {
-        const char *e = getenv("X4VR_DECLARE_RENDERED_ROT");
-        if (!e || !*e)
-            return 0;
-        if (!strcmp(e, "draw"))
-            return 2;
-        if (!strcmp(e, "submit"))
-            return 1;
-        const int v = atoi(e);
-        return (v < 0 || v > 2) ? 0 : v;
-    }();
-    return m;
-}
-
-static bool declare_rendered_rot() {
-    const bool on = declare_rendered_rot_mode() != 0;
-    static const double ab = [] {
-        const char *e = getenv("X4VR_DECLARE_RENDERED_ROT_AB");
-        return (e && *e) ? atof(e) : 0.0;
-    }();
-    if (!on)
-        return false;
-    if (ab <= 0.0)
-        return true;
-    struct timespec ts {};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    const double t = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-    static const double t0 = t;
-    const long ph = (long)((t - t0) / ab);
-    const bool cur = (ph % 2) == 1; // phase 0 is the control
-    static long last = -1;
-    if (ph != last) {
-        last = ph;
-        X4VR_LOG("declrot: A/B phase %ld -> %s", ph,
-                 cur ? "FIX — declaring X4's own camera"
-                     : "CONTROL — declaring the servo command");
-    }
-    return cur;
-}
+// So X4's own camera is declared, and since take 279 the sample taken AT THE FIRST RENDER
+// PASS: over 23201 clean frames, a sample taken at submission (take 278) beat the command
+// but was off by a full camera step in the 24% of frames where X4's camera stepped between
+// draw and submit; the first pass's IS the camera the draws were recorded against. Since
+// take 435 the image's own sample comes first (declpair below), the first pass's newest
+// after it, the servo's command last, before any frame is stamped. X4VR_DECLARE_RENDERED_ROT
+// chose among them (0 the command, 1 at submit, 2 at the first pass, the default since 279)
+// and X4VR_DECLARE_RENDERED_ROT_AB alternated them, until the knob cleanup of 2026-12-03.
 
 // **X4VR_CAMSTAMP=1 — the number take 278 rested on and never measured.**
 //
@@ -573,8 +508,7 @@ static bool x4_camera_rotation_now(float *yaw_deg, float *pitch_deg) {
         X4VR_LOG("declrot: GetCameraRotation %s",
                  f ? "resolved — the declared orientation can be X4's own "
                      "camera, read on this thread at submission time"
-                   : "NOT FOUND — X4VR_DECLARE_RENDERED_ROT cannot act, the "
-                     "declaration stays the servo command");
+                   : "NOT FOUND — the declaration stays the servo command");
         return f;
     }();
     if (!fn)
@@ -610,11 +544,6 @@ inline double mono_now();
 // frame -- the FIRST render pass -- because that is the closest this layer can
 // stand to "when X4 decided what this frame looks like".
 static void camstamp_at_first_pass() {
-    // Gated on the MODE, not on the A/B-aware predicate: the stamp has to exist
-    // for the phase the fix is ON, and a value only sampled during that phase
-    // would be one frame late at every transition.
-    if (!camstamp_enabled() && declare_rendered_rot_mode() != 2)
-        return;
     const uint32_t f = g_camstamp.frame.load(std::memory_order_relaxed);
     if (g_camstamp.stamped.load(std::memory_order_relaxed) == f)
         return; // already stamped this frame
@@ -771,83 +700,29 @@ static void declpair_capture() {
     g_present_decl = d;
 }
 
-// **ON by default since take 435**: a Steam Frame's jitter in the cockpit was
-// "VERY clear", and in the PAIRED phases "smooth as butter" (Patola,
-// 2026-11-15); 16% of headset frames had carried a camera up to 2.9 deg off the
-// image's. X4VR_DECLARE_PAIRED=0 restores the newest values;
-// X4VR_DECLARE_PAIRED_AB=<s> alternates the newest (CONTROL, first) and the
-// paired every <s> seconds, for an eye that judges a change within a run (take
-// 279's way). Each phase change is logged; so, whatever the phase, is how far
-// apart the two would have been.
-static bool declpair_on() {
-    static const bool always = x4vr::env_on("X4VR_DECLARE_PAIRED", true);
-    static const double ab = [] {
-        const char *e = getenv("X4VR_DECLARE_PAIRED_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    if (ab <= 0.0) {
-        static bool said = false;
-        if (!said) {
-            said = true;
-            X4VR_LOG("declpair: %s",
-                     always ? "ON — each image declared with what it was drawn with "
-                              "(X4VR_DECLARE_PAIRED=0 restores the newest values)"
-                            : "OFF by request (X4VR_DECLARE_PAIRED=0) — the newest values, "
-                              "as before take 435");
-        }
-        return always;
+// **Since take 435**: a Steam Frame's jitter in the cockpit was "VERY clear", and with each
+// image declared with what it was drawn with "smooth as butter" (Patola, 2026-11-15); 16% of
+// headset frames had carried a camera up to 2.9 deg off the image's. X4VR_DECLARE_PAIRED=0
+// restored the newest values and X4VR_DECLARE_PAIRED_AB alternated the two, until the knob
+// cleanup of 2026-12-03. The line stays: the scorer reads it.
+static void declpair_say() {
+    static bool said = false;
+    if (!said) {
+        said = true;
+        X4VR_LOG("declpair: ON — each image declared with what it was drawn with");
     }
-    static double t0 = 0.0;
-    static long phase = -1;
-    const double now = mono_now();
-    if (t0 == 0.0)
-        t0 = now;
-    const long p = (long)((now - t0) / ab);
-    if (p != phase) {
-        phase = p;
-        X4VR_LOG("declpair: phase #%ld — %s (X4VR_DECLARE_PAIRED_AB=%g s)", p + 1,
-                 p % 2 ? "PAIRED, each image declared with what it was drawn with"
-                       : "CONTROL, the newest values, as before",
-                 ab);
-    }
-    return p % 2 == 1;
 }
 
-// On foot and in the external views: the previous frame's command, the one X4
-// drew with (the default since 2026-11-19), or the current one as before.
-// X4VR_DECLARE_FOOT_AB=<s> alternates them, the current one first; each phase
-// line is worded to be relayed to the player (tools/watch_run.sh --relay).
-static bool foot_late_on() {
-    static const double ab = [] {
-        const char *e = getenv("X4VR_DECLARE_FOOT_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    if (ab <= 0.0) {
-        static bool said = false;
-        if (!said) {
-            said = true;
-            X4VR_LOG("declpair foot: ON — on foot and in the external views, each frame "
-                     "declares head-look's previous command, the one X4 drew it with "
-                     "(X4VR_DECLARE_FOOT_AB=<s> alternates it with the current one)");
-        }
-        return true;
+// On foot and in the external views: the previous frame's command, the one X4 drew with
+// (since 2026-11-19; X4VR_DECLARE_FOOT_AB alternated it with the current one until the knob
+// cleanup of 2026-12-03). The line stays: the scorer reads it.
+static void foot_late_say() {
+    static bool said = false;
+    if (!said) {
+        said = true;
+        X4VR_LOG("declpair foot: ON — on foot and in the external views, each frame "
+                 "declares head-look's previous command, the one X4 drew it with");
     }
-    static double t0 = 0.0;
-    static long phase = -1;
-    const double now = mono_now();
-    if (t0 == 0.0) {
-        t0 = now;
-        // The key, once and not relayed: the phase lines say only A or B, so the
-        // player's eye isn't told which to expect.
-        X4VR_LOG("declpair foot: A/B every %g s from here — A declares the current "
-                 "command (as before), B the previous one, which X4 drew with", ab);
-    }
-    const long p = (long)((now - t0) / ab);
-    if (p != phase) {
-        phase = p;
-        X4VR_LOG("declpair foot: phase #%ld — %s", p + 1, p % 2 ? "B" : "A");
-    }
-    return p % 2 == 1;
 }
 
 
@@ -9169,14 +9044,10 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
 // reuse age is logged and the scorer fails a risky one.
 constexpr uint32_t kPoseRegions = 1024;
 
-// X4VR_POSE_FRAME=0 restores takes <= 398: a ring of 4 and the live value at
-// every submit. On, the ring is kPoseRegions and every command buffer of one
-// X4 frame publishes the same pose, latched at that frame's first submit.
-bool pose_frame_fix() {
-    static const bool on = x4vr::env_on("X4VR_POSE_FRAME", true);
-    return on;
-}
-uint32_t pose_ring() { return pose_frame_fix() ? kPoseRegions : 4u; }
+// The ring is kPoseRegions and every command buffer of one X4 frame publishes
+// the same pose, latched at that frame's first submit. X4VR_POSE_FRAME=0 gave
+// back takes <= 398's ring of 4 with the live value at every submit, until the
+// knob cleanup of 2026-12-03.
 
 // maxBoundDescriptorSets, captured at device creation. A global and not a
 // DeviceData field because pose_set_index() must answer with no device in hand:
@@ -9533,7 +9404,7 @@ bool pose_init(DeviceData *d, VkDevice dev) {
     g_pose.ready = true;
     X4VR_LOG("pose: channel up — set %u binding %u, %u region(s) of %llu B, "
              "identity until #33 drives it",
-             pose_set_index(), kPoseBinding, pose_ring(),
+             pose_set_index(), kPoseBinding, kPoseRegions,
              (unsigned long long)g_pose.stride);
     return true;
 }
@@ -9818,17 +9689,15 @@ void pose_publish(VkCommandBuffer cb) {
     const x4vr::PoseBlock *src = &g_pose.value;
     g_pose.pub_res_yaw = g_pose.res_yaw;
     g_pose.pub_res_pitch = g_pose.res_pitch;
-    if (pose_frame_fix()) {
-        if (g_pose.latched_frame != now) {
-            g_pose.latched_frame = now;
-            g_pose.frame_value = g_pose.value;
-            g_pose.frame_res_yaw = g_pose.res_yaw;
-            g_pose.frame_res_pitch = g_pose.res_pitch;
-        }
-        src = &g_pose.frame_value;
-        g_pose.pub_res_yaw = g_pose.frame_res_yaw;
-        g_pose.pub_res_pitch = g_pose.frame_res_pitch;
+    if (g_pose.latched_frame != now) {
+        g_pose.latched_frame = now;
+        g_pose.frame_value = g_pose.value;
+        g_pose.frame_res_yaw = g_pose.res_yaw;
+        g_pose.frame_res_pitch = g_pose.res_pitch;
     }
+    src = &g_pose.frame_value;
+    g_pose.pub_res_yaw = g_pose.frame_res_yaw;
+    g_pose.pub_res_pitch = g_pose.frame_res_pitch;
     g_pose.pub_frame = now;
     memcpy(g_pose.host + g_pose.stride * it->second, src, sizeof(*src));
     for (int k = 0; k < 4; k++)
@@ -9878,11 +9747,9 @@ void pose_ring_report(const char *when) {
              "recorded per X4 frame, %llu region(s) held at most, %llu "
              "resubmit(s) without re-recording, %llu forced (no free region), "
              "%llu publish(es) into a region another buffer holds — %s",
-             when, pose_ring(),
-             pose_frame_fix()
-                 ? ", one pose per frame, each held until its buffer is "
-                   "recorded again or freed"
-                 : " (X4VR_POSE_FRAME=0: takes <= 398)",
+             when, kPoseRegions,
+             ", one pose per frame, each held until its buffer is "
+             "recorded again or freed",
              (unsigned long long)g_pose.begins_frame_max,
              (unsigned long long)g_pose.held_max,
              (unsigned long long)g_pose.resubmits,
@@ -14833,28 +14700,26 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_BeginCommandBuffer(
     if (pose_active()) {
         std::lock_guard<std::mutex> lock(g_pose.mu);
         const uint64_t now = g_pose.frame.load(std::memory_order_relaxed);
-        const uint32_t ring = pose_ring();
+        const uint32_t ring = kPoseRegions;
         uint32_t r = (uint32_t)(g_pose.next_region++ % ring);
-        if (pose_frame_fix()) {
-            pose_release_locked(cb);
-            bool found = g_pose.region_owner[r] == VK_NULL_HANDLE;
-            for (uint32_t tries = 1; !found && tries < ring; tries++) {
-                g_pose.skipped++;
-                r = (uint32_t)(g_pose.next_region++ % ring);
-                found = g_pose.region_owner[r] == VK_NULL_HANDLE;
-            }
-            if (!found) {
-                // Every region held: take the one published longest ago.
-                uint32_t oldest = 0;
-                for (uint32_t i = 1; i < ring; i++)
-                    if (g_pose.region_frame[i] < g_pose.region_frame[oldest])
-                        oldest = i;
-                r = oldest;
-                g_pose.forced++;
-            } else {
-                g_pose.held++;
-                g_pose.held_max = std::max(g_pose.held_max, g_pose.held);
-            }
+        pose_release_locked(cb);
+        bool found = g_pose.region_owner[r] == VK_NULL_HANDLE;
+        for (uint32_t tries = 1; !found && tries < ring; tries++) {
+            g_pose.skipped++;
+            r = (uint32_t)(g_pose.next_region++ % ring);
+            found = g_pose.region_owner[r] == VK_NULL_HANDLE;
+        }
+        if (!found) {
+            // Every region held: take the one published longest ago.
+            uint32_t oldest = 0;
+            for (uint32_t i = 1; i < ring; i++)
+                if (g_pose.region_frame[i] < g_pose.region_frame[oldest])
+                    oldest = i;
+            r = oldest;
+            g_pose.forced++;
+        } else {
+            g_pose.held++;
+            g_pose.held_max = std::max(g_pose.held_max, g_pose.held);
         }
         g_pose.cb_region[cb] = r;
         g_pose.region_owner[r] = cb;
@@ -14869,7 +14734,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_BeginCommandBuffer(
             const uint64_t age = now - g_pose.region_frame[r];
             g_pose.reuses++;
             g_pose.min_age = std::min(g_pose.min_age, age);
-            if (age == 0 && pose_frame_fix())
+            if (age == 0)
                 g_pose.same_frame_reuses++;
             else if (age < 3)
                 g_pose.young_reuses++;
@@ -16509,9 +16374,8 @@ static bool loading_panel_build() {
 // coordinates re-latches. XR thread only.
 static uint64_t g_space_epoch = 0;
 // The recentres the runtime sent, counted where g_space_epoch counts them
-// (never the mod's own forward latches): X4VR_DECLARE_TURN_AB=recentre and
-// X4VR_COPY_SYNC_AB=recentre turn their phase at each. Written by the XR
-// thread, read by X4's present thread too.
+// (never the mod's own forward latches): X4VR_COPY_SYNC_AB=recentre turns its
+// phase at each. Written by the XR thread, read by X4's present thread too.
 static std::atomic<uint64_t> g_recentres{0};
 
 // Forward, latched by the mod itself (issue #4, 2026-11-20). The seated space's
@@ -17681,7 +17545,7 @@ static void declare_field(uint32_t e, XrCompositionLayerProjectionView *pv) {
 // or, without that, the runtime's own eye position.
 static XrVector3f declared_eye_position(const float q[4], uint32_t e, const XrView &view) {
     XrVector3f p = view.pose.position;
-    if (declare_rendered_pos() && g_reye.valid.load(std::memory_order_acquire)) {
+    if (g_reye.valid.load(std::memory_order_acquire)) {
         const float half = 0.5f * scene_ipd();
         const x4vr::HeadShift off = x4vr::head_to_world(
             q[0], q[1], q[2], q[3],
@@ -17732,7 +17596,6 @@ struct TurnFix {
     XrCompositionLayerProjectionView *pv = nullptr;
     XrCompositionLayerQuad *quad = nullptr; // the UI quad, when it is in the frame
     float zm = 0.f;
-    bool fix = true;           // decided before the turn (X4VR_DECLARE_TURN_AB)
 };
 static TurnFix g_turnfix; // the XR thread's own
 static struct {
@@ -17740,30 +17603,17 @@ static struct {
     double sum_deg = 0.0;
     float max_deg = 0.f;
 } g_turnstat; // the XR thread's own
-// The same, for the A/B phase in force (X4VR_DECLARE_TURN_AB), and in its A
-// phases what B would have moved: how far off the frames left as built were.
-struct TurnPhaseStat {
-    uint64_t checked = 0, raced = 0, patched = 0, left = 0;
-    double patched_sum = 0.0, left_sum = 0.0;
-    float patched_max = 0.f, left_max = 0.f;
-};
-static TurnPhaseStat g_turnphase; // the XR thread's own
-static long g_turnphase_n = -1;   // the phase in force, from 0; -1 before the A/B
-static bool g_turnphase_b = false;
-static double g_turnphase_t0 = 0.0;
 
 static void declpair_in_turn(void *) {
     TurnFix &t = g_turnfix;
     if (!t.armed)
         return;
     g_turnstat.checked++;
-    g_turnphase.checked++;
     const uint64_t rel = g_vrs.released.load(std::memory_order_acquire);
     copy_check_in_turn(rel, g_vrs.pair[rel & 1]);
     if (rel == t.built_rel)
         return;
     g_turnstat.raced++;
-    g_turnphase.raced++;
     const PresentDecl &pd = g_vrs.pair[rel & 1];
     float y = t.base_yaw, p = t.base_pitch;
     switch (t.src) {
@@ -17795,18 +17645,6 @@ static void declpair_in_turn(void *) {
         const float dot = std::fabs(was.x * now.x + was.y * now.y + was.z * now.z + was.w * now.w);
         return 2.f * std::acos(std::fmin(1.f, dot)) * 57.2957795f;
     };
-    if (!t.fix) {
-        // The A phase of X4VR_DECLARE_TURN_AB: left as built, and how far off.
-        const XrQuaternionf would = pd.warp_live
-            ? XrQuaternionf{pd.warp_q[0], pd.warp_q[1], pd.warp_q[2], pd.warp_q[3]}
-            : XrQuaternionf{q[0], q[1], q[2], q[3]};
-        const float deg = turned(would);
-        g_turnphase.left++;
-        g_turnphase.left_sum += deg;
-        if (deg > g_turnphase.left_max)
-            g_turnphase.left_max = deg;
-        return;
-    }
     for (uint32_t e = 0; e < 2; e++) {
         t.pv[e].pose.position = declared_eye_position(q, e, t.views[e]);
         if (pd.warp_live)
@@ -17823,98 +17661,11 @@ static void declpair_in_turn(void *) {
     g_turnstat.sum_deg += deg;
     if (deg > g_turnstat.max_deg)
         g_turnstat.max_deg = deg;
-    g_turnphase.patched++;
-    g_turnphase.patched_sum += deg;
-    if (deg > g_turnphase.patched_max)
-        g_turnphase.patched_max = deg;
 }
 
-// One phase of X4VR_DECLARE_TURN_AB, for the scorer: what it caught, what it
-// corrected (B), and how far off it left the rest (A).
-static void turn_phase_report(const char *how) {
-    if (g_turnphase_n < 0)
-        return;
-    const TurnPhaseStat &s = g_turnphase;
-    X4VR_LOG("declpair turn: phase #%ld (%s) %s after %.0f s: %llu frame(s) checked, %llu "
-             "race(s) (%.2f%%), %llu declared with the newer image's pose (moved mean %.3f "
-             "deg, max %.2f deg), %llu left as built (off by mean %.3f deg, max %.2f deg)",
-             g_turnphase_n + 1, g_turnphase_b ? "B" : "A", how, mono_now() - g_turnphase_t0,
-             (unsigned long long)s.checked, (unsigned long long)s.raced,
-             s.checked ? 100.0 * (double)s.raced / (double)s.checked : 0.0,
-             (unsigned long long)s.patched, s.patched ? s.patched_sum / (double)s.patched : 0.0,
-             (double)s.patched_max, (unsigned long long)s.left,
-             s.left ? s.left_sum / (double)s.left : 0.0, (double)s.left_max);
-}
-
-// X4VR_DECLARE_TURN_AB=<s>: the in-turn correction alternated with leaving the
-// declaration as built, blind -- the phase lines say only A or B (relayed to the
-// player), the key is logged once. Decided before the turn, never inside it.
-// X4VR_DECLARE_TURN_AB=recentre: the phase changes at each recentre the runtime
-// sends instead, for a headset no notification reaches (SteamVR, and the RTX
-// 3070 laptop under WiVRn, take 455c/d): the player counts the stretches between
-// his own recentres. Which letter the first stretch gets is drawn at random,
-// because the player has been told what A and B mean.
-static bool turn_fix_on() {
-    struct Mode {
-        bool on = false, recentre = false;
-        double s = 0.0;
-    };
-    static const Mode m = [] {
-        Mode r;
-        const char *e = getenv("X4VR_DECLARE_TURN_AB");
-        if (!e || !*e)
-            return r;
-        if (!strcmp(e, "recentre") || !strcmp(e, "recenter")) {
-            r.on = r.recentre = true;
-            return r;
-        }
-        r.s = atof(e);
-        r.on = r.s > 0.0;
-        return r;
-    }();
-    if (!m.on)
-        return true;
-    static double t0 = 0.0;
-    static uint64_t rec0 = 0;
-    static long first_b = 0; // 1: the first phase is B
-    const double now = mono_now();
-    if (t0 == 0.0) {
-        t0 = now;
-        if (m.recentre) {
-            rec0 = g_recentres.load(std::memory_order_relaxed);
-            unsigned char bit = 0;
-            if (getrandom(&bit, 1, 0) != 1) {
-                timespec ts{};
-                clock_gettime(CLOCK_REALTIME, &ts);
-                bit = (unsigned char)(ts.tv_nsec >> 10);
-            }
-            first_b = bit & 1;
-            X4VR_LOG("declpair turn: A/B at each recentre from here, phase #1 is %s — A leaves "
-                     "each declaration as built, B declares the newer image's pose when X4 "
-                     "handed one over in between",
-                     first_b ? "B" : "A");
-        } else {
-            X4VR_LOG("declpair turn: A/B every %g s from here — A leaves each declaration as "
-                     "built, B declares the newer image's pose when X4 handed one over in between",
-                     m.s);
-        }
-    }
-    const long p = m.recentre ? (long)(g_recentres.load(std::memory_order_relaxed) - rec0)
-                              : (long)((now - t0) / m.s);
-    if (p != g_turnphase_n) {
-        turn_phase_report("ended");
-        g_turnphase = TurnPhaseStat{};
-        g_turnphase_n = p;
-        g_turnphase_b = (p + first_b) % 2 == 1;
-        g_turnphase_t0 = now;
-        if (m.recentre)
-            X4VR_LOG("declpair turn: phase #%ld — %s, after recentre %ld", p + 1,
-                     g_turnphase_b ? "B" : "A", p);
-        else
-            X4VR_LOG("declpair turn: phase #%ld — %s", p + 1, g_turnphase_b ? "B" : "A");
-    }
-    return g_turnphase_b;
-}
+// The in-turn correction is always on (6b9eabb): X4VR_DECLARE_TURN_AB alternated it with
+// leaving the declaration as built, and reported each phase, until the knob cleanup of
+// 2026-12-03.
 
 void vr_thread() {
     // This thread only talks to the runtime: whatever is made on it is the
@@ -18473,10 +18224,10 @@ void vr_thread() {
                     was = ext_head;
                 }
             }
-            // declpair: the inputs filed with the image this frame submits,
-            // and the phase. Read whatever the phase, so the log can say how far
-            // the newest values and these were apart.
-            const bool paired = declpair_on();
+            // declpair: the inputs filed with the image this frame submits. The
+            // newest values are read too, so the log can say how far apart the
+            // two were.
+            declpair_say();
             PresentDecl pd;
             const uint64_t pair_rel = g_vrs.released.load(std::memory_order_acquire);
             {
@@ -18488,7 +18239,7 @@ void vr_thread() {
             // separately, which could be a different image.
             warp_live = pd.warp_live;
             std::memcpy(warp_q, pd.warp_q, sizeof warp_q);
-            if (declare_rendered_rot() && !on_foot && !ext_head && pd.cam_ok &&
+            if (!on_foot && !ext_head && pd.cam_ok &&
                 g_camstamp.seq.load(std::memory_order_acquire)) {
                 const float ny = g_camstamp.yaw.load(std::memory_order_relaxed);
                 const float np = g_camstamp.pitch.load(std::memory_order_relaxed);
@@ -18506,29 +18257,31 @@ void vr_thread() {
                 if (dd > g_vrs.pair_max_deg)
                     g_vrs.pair_max_deg = dd;
             }
-            if (declare_rendered_rot() && !on_foot && !ext_head && paired && pd.cam_ok) {
+            {
+                // Said once: the scorer reads this as the run asking for X4's own camera,
+                // which the env line carried as X4VR_DECLARE_RENDERED_ROT until 2026-12-03.
+                static bool said = false;
+                if (!said) {
+                    said = true;
+                    X4VR_LOG("declrot: X4's own camera, always — the image's own, else the "
+                             "first render pass's, else the servo command before any frame "
+                             "is stamped");
+                }
+            }
+            if (!on_foot && !ext_head && pd.cam_ok) {
                 now_yaw = pd.cam_yaw;
                 now_pitch = pd.cam_pitch;
                 now_ok = true;
                 rot_used = 3;
-            } else if (declare_rendered_rot() && !on_foot && !ext_head) {
-                if (declare_rendered_rot_mode() == 2) {
-                    // The camera the draws were actually recorded against.
-                    // Only usable once a frame has been stamped -- before the
-                    // first render pass there is nothing to declare and the
-                    // command is still the better of the two.
-                    if (g_camstamp.seq.load(std::memory_order_acquire)) {
-                        now_yaw =
-                            g_camstamp.yaw.load(std::memory_order_relaxed);
-                        now_pitch =
-                            g_camstamp.pitch.load(std::memory_order_relaxed);
-                        now_ok = true;
-                        rot_used = 2;
-                    }
-                } else if (x4_camera_rotation_now(&now_yaw, &now_pitch)) {
-                    now_ok = true;
-                    rot_used = 1;
-                }
+            } else if (!on_foot && !ext_head &&
+                       g_camstamp.seq.load(std::memory_order_acquire)) {
+                // The camera the draws were actually recorded against. Only usable once a
+                // frame has been stamped -- before the first render pass there is nothing to
+                // declare and the command is still the better of the two.
+                now_yaw = g_camstamp.yaw.load(std::memory_order_relaxed);
+                now_pitch = g_camstamp.pitch.load(std::memory_order_relaxed);
+                now_ok = true;
+                rot_used = 2;
             }
             for (uint32_t e = 0; e < 2; e++) {
                 pv[e].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
@@ -18622,13 +18375,14 @@ void vr_thread() {
                             decl_yaw = now_yaw;
                             decl_pitch = now_pitch;
                             g_turnfix.src = rot_used == 3 ? 1 : 0;
-                        } else if (paired && pd.snap_ok && pd.snap.valid) {
+                        } else if (pd.snap_ok && pd.snap.valid) {
                             // On foot and in external views: head-look's angle
                             // this image was drawn with -- the previous frame's
                             // command, since X4 applies it a frame late (takes
                             // 447, 447b). The current one was declared until
                             // 2026-11-19, a frame ahead of the picture.
-                            const bool late = pd.drawn_ok && pd.drawn_snap.valid && foot_late_on();
+                            foot_late_say();
+                            const bool late = pd.drawn_ok && pd.drawn_snap.valid;
                             decl_yaw = late ? pd.drawn_snap.yaw_deg : pd.snap.yaw_deg;
                             decl_pitch = late ? pd.drawn_snap.pitch_deg : pd.snap.pitch_deg;
                             g_turnfix.src = late ? 2 : 3;
@@ -18666,15 +18420,13 @@ void vr_thread() {
                     g_vrs.pair_res_sum_deg += dd;
                     if (dd > g_vrs.pair_res_max_deg)
                         g_vrs.pair_res_max_deg = dd;
-                    if (paired) {
-                        ay = pd.res_yaw;
-                        ap = pd.res_pitch;
-                    }
+                    ay = pd.res_yaw;
+                    ap = pd.res_pitch;
                 }
                 g_turnfix.valid = valid != 0;
                 g_turnfix.base_yaw = decl_yaw;
                 g_turnfix.base_pitch = decl_pitch;
-                g_turnfix.res_paired = paired && pd.res_ok;
+                g_turnfix.res_paired = pd.res_ok;
                 g_turnfix.live_ay = g_residual.applied_yaw.load();
                 g_turnfix.live_ap = g_residual.applied_pitch.load();
                 decl_yaw += ay;
@@ -18732,14 +18484,11 @@ void vr_thread() {
                         (double)nts.tv_sec + (double)nts.tv_nsec * 1e-9;
                     const double age =
                         raw_ns ? now - (double)raw_ns * 1e-9 : -1.0;
-                    // `cmd` and `rot` are logged in BOTH arms deliberately.
-                    // With X4VR_DECLARE_RENDERED_ROT on, `declared` stops being
-                    // the servo command, so `d` silently stops meaning "gain
-                    // error" and starts meaning "staleness" -- the same
-                    // instrument answering a different question because the
-                    // question moved under it. Carrying the command on the line
-                    // unconditionally means one scorer reads both arms and the
-                    // A/B compares like with like.
+                    // `cmd` and `rot` are logged whichever was declared. With
+                    // X4's own camera declared, `d` means the injector's copy's
+                    // staleness, not the gain error it meant while the command
+                    // was; carrying the command on the line keeps both readable,
+                    // and old takes' logs, which declared the command, too.
                     // `cmd_yaw`/`cmd_pitch` come from the snapshot taken above,
                     // beside the readback they are compared against. The second
                     // load that used to be here is the defect this fixes.
@@ -18845,8 +18594,7 @@ void vr_thread() {
                 // the world shaders drew from (unrotated: no lever arm). One
                 // function, which declpair_in_turn uses too.
                 pv[e].pose.position = declared_eye_position(q, e, views[e]);
-                if (declare_rendered_pos() &&
-                    g_reye.valid.load(std::memory_order_acquire)) {
+                if (g_reye.valid.load(std::memory_order_acquire)) {
                     const float half = 0.5f * scene_ipd();
                     static bool said_rp = false;
                     if (!said_rp) {
@@ -18878,9 +18626,9 @@ void vr_thread() {
                 // **Published AFTER both branches, so it is what was actually
                 // declared and not what one path would have declared.** The
                 // geometry line below is worthless if it reports the value
-                // from the branch I happened to instrument; #75's
-                // declare_rendered_pos() and the plain runtime position are
-                // different points and either can be live.
+                // from the branch I happened to instrument; #75's rendered
+                // position and the plain runtime position (before the neutral
+                // point is latched) are different points and either can be live.
                 // The menu warp's turn, declared over the rendered orientation:
                 // the image the runtime takes was redrawn for it. The position
                 // stays the rendered eye's, because a turn about the eye moves
@@ -18918,7 +18666,6 @@ void vr_thread() {
             layers[0] = (const XrCompositionLayerBaseHeader *)&proj;
             layer_count = 1;
             g_turnfix.armed = true;
-            g_turnfix.fix = turn_fix_on();
             g_turnfix.built_rel = pair_rel;
             g_turnfix.pv = pv;
             g_turnfix.views[0] = views[0];
@@ -19853,8 +19600,6 @@ void vr_report(const char *when) {
                  (unsigned long long)g_turnstat.patched,
                  g_turnstat.patched ? g_turnstat.sum_deg / (double)g_turnstat.patched : 0.0,
                  (double)g_turnstat.max_deg);
-    if (!strcmp(when, "final"))
-        turn_phase_report("was running at the end");
     if (g_copystat.copies.load() || g_copystat.images.load()) {
         char head[64];
         snprintf(head, sizeof head, "copysync (%s)", when);

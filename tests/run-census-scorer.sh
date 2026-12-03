@@ -1298,9 +1298,16 @@ plant /tmp/census-dt.log \
 want "decltrace -> counted by view" /tmp/census-dt.log decltrace "3 frame(s): cockpit 1, on foot 1, external 1"
 
 # ------------------------------------------ declfoot: the walking A/B, blind (A, B only)
-grep -qF 'X4VR_LOG("declpair foot: phase #%ld — %s", p + 1, p % 2 ? "B" : "A");' layer/x4vr_layer.cpp \
-    && ok "declfoot: the planted phases match the layer's format" \
-    || bad "declfoot: the layer's phase line changed — replant the lines below"
+# The A/B (X4VR_DECLARE_FOOT_AB) went in the knob cleanup of 2026-12-03: the
+# phase lines below are takes <= 503's, kept so their logs still score. What the
+# layer says now, and the scorer reads, is that the fix is on.
+for frag in '"declpair: ON — each image declared with what it was drawn with"' \
+            '"declpair foot: ON — on foot and in the external views, each frame "' \
+            '"declrot: X4'"'"'s own camera, always — the image'"'"'s own, else the "'; do
+    grep -qF -- "$frag" layer/x4vr_layer.cpp \
+        && ok "always on: the layer still says $(cut -c2-22 <<<"$frag")..." \
+        || bad "always on: the layer no longer says $frag — the scorer reads it"
+done
 sed 's/env: run = /env: run = X4VR_DECLARE_FOOT_AB=25 /' "$BASE" > /tmp/census-df-base.log
 { cat /tmp/census-df-base.log; printf '%s\n' '[  999980.000] layer   declpair foot: phase #1 — A' '[  999995.000] layer   declpair foot: phase #2 — B'; } > /tmp/census-df.log
 want "declfoot A/B -> phases listed" /tmp/census-df.log declfoot "2 phase(s): #1 A at +0 s, #2 B at +15 s"
@@ -1317,17 +1324,9 @@ want "declturn: races caught and corrected -> listed" /tmp/census-dt-ok.log decl
 plant /tmp/census-dt-bad.log "$(dtl 200 0)"
 want "declturn: races caught, none corrected -> FAIL" /tmp/census-dt-bad.log "FAIL|  - " "200 race(s) caught inside the queue turn and none declared"
 # Each phase's own account, and the A/B switched by recentres (take 455c/d: no
-# notification reached the laptop's headset).
-dtpfmt=1
-for frag in '"declpair turn: phase #%ld (%s) %s after %.0f s: %llu frame(s) checked, %llu "' \
-            '"race(s) (%.2f%%), %llu declared with the newer image'"'"'s pose (moved mean %.3f "' \
-            '"deg, max %.2f deg), %llu left as built (off by mean %.3f deg, max %.2f deg)",' \
-            'turn_phase_report("ended");' 'turn_phase_report("was running at the end");' \
-            '"declpair turn: A/B at each recentre from here, phase #1 is %s — A leaves "'; do
-    grep -qF -- "$frag" layer/x4vr_layer.cpp || { dtpfmt=0; echo "        missing: $frag"; }
-done
-[ $dtpfmt -eq 1 ] && ok "declturn phases: the planted lines match the layer's formats" \
-    || bad "declturn phases: the layer's lines changed — replant the lines below"
+# notification reached the laptop's headset). The A/B (X4VR_DECLARE_TURN_AB)
+# went in the knob cleanup of 2026-12-03: these are takes <= 503's lines, kept
+# so their logs still score.
 dtp() { printf '[  99998%s.000] layer   declpair turn: phase #%s (%s) %s after 40 s: 5760 frame(s) checked, 52 race(s) (0.90%%), %s declared with the newer image'"'"'s pose (moved mean 0.250 deg, max 2.10 deg), %s left as built (off by mean 0.310 deg, max 3.00 deg)' "$1" "$1" "$2" "$3" "$4" "$5"; }
 dtrec='[  999979.000] layer   declpair turn: A/B at each recentre from here, phase #1 is B — A leaves each declaration as built, B declares the newer image'"'"'s pose when X4 handed one over in between'
 dtph() { printf '[  99997%s.500] layer   declpair turn: phase #%s — %s, after recentre %s' "$1" "$1" "$2" "$(( $1 - 1 ))"; }

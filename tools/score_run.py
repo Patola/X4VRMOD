@@ -2886,16 +2886,20 @@ def main(path):
                 # Any non-zero setting, not just "=1": the knob also takes
                 # 2 and the words submit/draw, and matching only "=1" would
                 # call a mode-2 run unasked-for and FAIL it.
+                # Since the knob cleanup of 2026-12-03 there's no knob: the layer
+                # declares X4's own camera always, and says so once.
                 asked_rot = bool(run and any(
                     f"X4VR_DECLARE_RENDERED_ROT={v}" in run
-                    for v in ("1", "2", "draw", "submit")))
+                    for v in ("1", "2", "draw", "submit"))) or \
+                    "declrot: X4's own camera, always" in text
                 if asked_rot and not rot_on:
                     why = ("GetCameraRotation did NOT resolve"
                            if "declrot: GetCameraRotation NOT FOUND" in text
                            else "no declrot: line at all, so the knob never "
                                 "reached the layer")
                     fails.append(
-                        f"X4VR_DECLARE_RENDERED_ROT was set but every frame "
+                        f"X4's own camera was asked for (X4VR_DECLARE_RENDERED_ROT, "
+                        f"or always since the knob cleanup) but every frame "
                         f"declared the servo command — {why}. This run does "
                         f"NOT test #75's fix")
                 elif rot_on and not asked_rot:
