@@ -296,6 +296,9 @@ add_executable(x4vr_test_foot foot.cpp)
 add_executable(x4vr_test_extview extview.cpp)
 # X4VR_HEAD_6DOF: the limit. Self-checking.
 add_executable(x4vr_test_head6 head6.cpp)
+# On foot the body kept level: the solve against X4's composition, a simulated
+# X4 body (lag, gain, inverted, ignoring, frozen). Self-checking.
+add_executable(x4vr_test_footlevel footlevel.cpp)
 # X4VR_STEER_PICK: the pick ray's sites against the real binary, the stub
 # executed, the pixel arithmetic. Self-checking.
 add_executable(x4vr_test_aimpick aimpick.cpp)

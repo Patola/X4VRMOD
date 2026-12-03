@@ -5340,6 +5340,61 @@ def main(path):
             fails.append(f"declpair turn: phase #{n} is B and left {left} race(s) as built — the "
                          f"A/B did not hold its phase")
 
+    # --- footlevel: on foot the body kept level (2026-12-03) -----------------
+    #
+    # X4 pitches the body to face an NPC in a conversation and nothing put it
+    # back (takes 503: -27 deg, 504: -13). Since 2026-12-03 the injector eases a
+    # tilted body back to level whenever he is on foot with the pointer captured
+    # and no conversation open (injector/x4vr_footlevel.hpp). The verdicts: a
+    # give-up (X4 did not follow our mouse y), or a body left past 3 deg off
+    # level for more than 5 s while it was ours to level, FAILs the run.
+    fl_on = re.search(r"footlevel: ON — .*?\(conversation state (read|NOT read)", text)
+    fl_per = re.findall(r"footlevel \(periodic\): (\d+) move\(s\), (\d+) settled, ([\d.]+) deg "
+                        r"moved in all, worst ([\d.]+) deg; (\d+) count\(s\) pushed; (\d+) "
+                        r"flip\(s\), (\d+) give-up\(s\), (\d+) stopped; off level \(past "
+                        r"(\d+) deg\) ([\d.]+) s in all, longest ([\d.]+) s; gain (-?[\d.]+) "
+                        r"deg/count", text)
+    fl_ev = re.findall(r"^\[\s*([\d.]+)\]\s+inject\s+footlevel: (body pitch ([-+][\d.]+) deg -> "
+                       r"levelling by ([-+][\d.]+) deg|settled at ([-+][\d.]+) deg|GAVE UP at "
+                       r"([-+][\d.]+) deg|move stopped|the body went the other way)", text, re.M)
+    if fl_on or fl_per or fl_ev:
+        print(f"footlevel ON — conversation state "
+              f"{fl_on.group(1) if fl_on else 'not said'}"
+              + ("" if not fl_on or fl_on.group(1) == "read"
+                 else " (the pointer's release stood in for it)"))
+        for g in fl_ev:
+            t = float(g[0])
+            if g[2]:
+                print(f"footlevel  t {t:10.1f}  body {float(g[2]):+6.1f} deg, levelling by "
+                      f"{float(g[3]):+.1f}")
+            elif g[4]:
+                print(f"footlevel  t {t:10.1f}    settled at {float(g[4]):+.1f} deg")
+            elif g[5]:
+                print(f"footlevel  t {t:10.1f}    GAVE UP at {float(g[5]):+.1f} deg")
+            elif g[1].startswith("move stopped"):
+                print(f"footlevel  t {t:10.1f}    move stopped (a conversation, a menu, the "
+                      f"seat, or X4's reading)")
+            else:
+                print(f"footlevel  t {t:10.1f}    went the other way: X4's mouse y inverted, "
+                      f"sign turned")
+        if fl_per:
+            (mv, st, deg, worst, counts, flips, gu, stop, offd, off, longest,
+             gain) = fl_per[-1]
+            print(f"footlevel {mv} move(s), {st} settled, {float(deg):.1f} deg in all, worst "
+                  f"{float(worst):.1f} deg; {flips} flip(s), {gu} give-up(s), {stop} "
+                  f"stopped; past {offd} deg off level {float(off):.1f} s in all, longest "
+                  f"{float(longest):.1f} s; gain {float(gain):.4f} deg/count")
+            if int(gu):
+                fails.append(f"footlevel: GAVE UP {gu} time(s) — X4 did not follow our "
+                             f"mouse y, so the body stayed tilted on foot")
+            elif float(longest) > 5.0:
+                fails.append(f"footlevel: on foot the body stayed past {offd} deg off level "
+                             f"for {float(longest):.1f} s while it was ours to level")
+        else:
+            print("footlevel no account line: the run ended before one was printed")
+    elif re.search(r"declrot: ON FOOT", text):
+        print("footlevel this build does not level the body on foot (before 2026-12-03)")
+
     # --- copysync: the runtime's queue waits for the copy (2026-11-21) -------
     #
     # Where the runtime has its own queue (NVIDIA), nothing ordered it with the

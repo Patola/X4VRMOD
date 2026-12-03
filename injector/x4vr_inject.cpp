@@ -52,6 +52,7 @@ extern char **environ;
 #include "../common/x4vr_share.hpp"
 #include "../common/x4vr_steer.hpp"
 #include "x4vr_foot.hpp"
+#include "x4vr_footlevel.hpp"
 #include "x4vr_extview.hpp"
 #include "x4vr_aimpick.hpp"
 #include "x4vr_loadart.hpp"
@@ -6240,6 +6241,113 @@ static int tick_hz() {
     return hz;
 }
 
+// ------------------------------------------------ on foot, the body level
+//
+// x4vr_footlevel.hpp: X4 pitches the body in a conversation and nothing put it
+// back (takes 503, 504). Whenever he is on foot with head-look writing, the
+// pointer captured and no conversation open, a tilted body is eased back to
+// level with mouse y of our own; its yaw is left as X4 put it. No variable: a
+// fix, not a choice (Patola, 2026-12-03).
+static x4vr::footlevel::Leveller g_footlevel;
+
+static void footlevel_report(bool force) {
+    static double last = 0.0;
+    static uint64_t was_moves = UINT64_MAX, was_settled = 0, was_aborted = 0;
+    static double was_off = -1.0;
+    const auto &L = g_footlevel;
+    const double now = mono_seconds();
+    const bool changed = L.moves != was_moves || L.settled != was_settled ||
+                         L.aborted != was_aborted || L.off_s != was_off;
+    if (!force && (!changed || now - last < 10.0))
+        return;
+    last = now;
+    was_moves = L.moves;
+    was_settled = L.settled;
+    was_aborted = L.aborted;
+    was_off = L.off_s;
+    X4VR_LOG("footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "
+             "all, worst %.1f deg; %llu count(s) pushed; %llu flip(s), %llu "
+             "give-up(s), %llu stopped; off level (past %.0f deg) %.1f s in all, "
+             "longest %.1f s; gain %.4f deg/count",
+             (unsigned long long)L.moves, (unsigned long long)L.settled,
+             L.moved_deg, L.worst_deg, (unsigned long long)L.counts_pushed,
+             (unsigned long long)L.flips, (unsigned long long)L.give_ups,
+             (unsigned long long)L.aborted, x4vr::footlevel::kOffLevelDeg, L.off_s,
+             L.off_longest_s, L.gain);
+}
+
+// Once per acted tick. `cam` is X4's reading taken at the top of the tick,
+// before this tick's write, so the head it composed is the one written last
+// (`wy`, `wp`; `wrote` false before the first write).
+static void footlevel_tick(bool foot_now, bool hold_menu, bool have_cam,
+                           const X4Rotation &cam, bool wrote, float wy, float wp) {
+    using namespace x4vr::footlevel;
+    static Liveness live;
+    x4vr::footlevel::Input in;
+    in.now = mono_seconds();
+    const bool relative = g_relative_mouse.load(std::memory_order_relaxed);
+    int conv = -1;
+    if (foot_now && relative && !hold_menu)
+        conv = x4_conversation();
+    in.eligible = foot_now && relative && !hold_menu && conv != 1 && have_cam && wrote;
+    if (have_cam && wrote) {
+        in.live = live.update(in.now, cam.yaw, cam.pitch, wy, wp);
+        float b = 0.f;
+        in.have = body_pitch_deg(cam.pitch, wy, wp, &b);
+        in.body_deg = b;
+    }
+    static bool said = false;
+    if (in.eligible && !said) {
+        said = true;
+        X4VR_LOG("footlevel: ON — on foot the body is kept level: a pitch past %.1f "
+                 "deg is eased back at %.0f deg/s with mouse y of our own, its yaw "
+                 "left as X4 put it; while a conversation is open X4 keeps the view "
+                 "(conversation state %s)",
+                 kDeadbandDeg, kRateDegS,
+                 conv == 0 ? "read" : "NOT read: the pointer's release stands in for it");
+    }
+    const int was_sent = g_footlevel.counts_sent, was_total = g_footlevel.counts_total;
+    const Out o = step(g_footlevel, in);
+    if (o.dy)
+        send_mouse_delta(0, o.dy);
+    char again[128] = "";
+    if (o.again)
+        snprintf(again, sizeof again, "; again by %+.1f deg: %d count(s) over %.2f s",
+                 o.by, o.counts, o.dur);
+    switch (o.ev) {
+    case Event::Started:
+        X4VR_LOG("footlevel: body pitch %+.1f deg -> levelling by %+.1f deg: %d "
+                 "count(s) over %.2f s (gain %.4f deg/count)",
+                 o.a, o.b, o.counts, o.dur, g_footlevel.gain);
+        break;
+    case Event::Settled:
+        X4VR_LOG("footlevel: settled at %+.1f deg (moved %+.1f of %+.1f)%s", o.a, o.b,
+                 g_footlevel.planned_deg, again);
+        break;
+    case Event::Flipped:
+        X4VR_LOG("footlevel: the body went the other way (moved %+.1f) — X4's mouse "
+                 "y is inverted here, the sign is turned (gain %.4f)%s",
+                 o.b, g_footlevel.gain, again);
+        break;
+    case Event::GaveUp:
+        X4VR_LOG("footlevel: GAVE UP at %+.1f deg — the last move shifted the body "
+                 "%+.1f deg; nothing more is pushed until the body moves or he leaves "
+                 "the foot",
+                 o.a, o.b);
+        footlevel_report(true);
+        break;
+    case Event::Aborted:
+        X4VR_LOG("footlevel: move stopped after %d of %d count(s) — %s", was_sent,
+                 was_total,
+                 in.eligible ? "X4's reading stopped answering"
+                             : "a conversation, a menu or the seat took over");
+        break;
+    case Event::None:
+        break;
+    }
+    footlevel_report(false);
+}
+
 void headlook_tick() {
     static const bool armed = [] {
         const char *e = getenv("X4VR_HEADLOOK");
@@ -6737,6 +6845,9 @@ void headlook_tick() {
     // It used to run after, which cost a frame of lag for no reason.
     X4Rotation r{};
     const bool have_cam = camread_enabled() && x4_camera_rotation(&r);
+    // What X4's rows held when it composed that reading: the last write.
+    const bool fl_wrote = g_camwrite.have;
+    const float fl_wy = g_camwrite.yaw, fl_wp = g_camwrite.pitch;
     // Not off the seat: there GetCameraRotation is the body times the head,
     // so against our command it is "off" by however far the mouse has turned
     // him. Take 338 logged 9839 refusals and resyncs, every one of them the
@@ -7237,6 +7348,8 @@ void headlook_tick() {
     // On foot only while the write is actually ours this tick: that is when
     // the mouse's pitch is zeroed and the layer declares the head part.
     const bool foot_now = on_foot && steering;
+    if (write_mode)
+        footlevel_tick(foot_now, hold_menu, have_cam, r, fl_wrote, fl_wy, fl_wp);
     if (write_mode && steering && cockpit && !on_foot && !ext_declared)
         g_camwrite.seated_ticks++;
     g_on_foot.store(foot_now, std::memory_order_relaxed);

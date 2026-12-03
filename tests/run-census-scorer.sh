@@ -1341,6 +1341,38 @@ plant /tmp/census-dtp-bbad.log "$(dtl 104 52)" "$(dtph 1 B)" "$(dtp 1 B ended 50
 want "declturn phases: B left some -> FAIL" /tmp/census-dtp-bbad.log "FAIL|  - " "phase #1 is B and left 2 race(s) as built"
 absent "declturn phases: a timed A/B from before -> no per-phase rows" /tmp/census-dt-ok.log "declturn   #"
 
+# ------------------------------------------ footlevel: on foot the body kept level
+flfmt=1
+for frag in '"footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "' \
+            '"all, worst %.1f deg; %llu count(s) pushed; %llu flip(s), %llu "' \
+            '"give-up(s), %llu stopped; off level (past %.0f deg) %.1f s in all, "' \
+            '"longest %.1f s; gain %.4f deg/count",' \
+            '"footlevel: body pitch %+.1f deg -> levelling by %+.1f deg: %d "' \
+            '"footlevel: settled at %+.1f deg (moved %+.1f of %+.1f)%s"' \
+            '"footlevel: GAVE UP at %+.1f deg — the last move shifted the body "' \
+            '"(conversation state %s)",'; do
+    grep -qF -- "$frag" injector/x4vr_inject.cpp || { flfmt=0; echo "        missing: $frag"; }
+done
+[ $flfmt -eq 1 ] && ok "footlevel: the planted lines match the injector's formats" \
+    || bad "footlevel: the injector's lines changed — replant the lines below"
+flon='[  999970.000] inject  footlevel: ON — on foot the body is kept level: a pitch past 1.0 deg is eased back at 20 deg/s with mouse y of our own, its yaw left as X4 put it; while a conversation is open X4 keeps the view (conversation state read)'
+flst='[  999975.000] inject  footlevel: body pitch -12.6 deg -> levelling by +12.6 deg: -119 count(s) over 0.63 s (gain -0.1055 deg/count)'
+flse='[  999976.200] inject  footlevel: settled at -0.1 deg (moved +12.5 of +12.6)'
+flper() { printf '[  999980.000] inject  footlevel (periodic): 1 move(s), 1 settled, 12.6 deg moved in all, worst 12.6 deg; 119 count(s) pushed; 0 flip(s), %s give-up(s), 0 stopped; off level (past 3 deg) %s s in all, longest %s s; gain -0.1055 deg/count' "$1" "$2" "$3"; }
+plant /tmp/census-fl-ok.log "$flon" "$flst" "$flse" "$(flper 0 0.9 0.9)"
+want "footlevel: on, conversation state read" /tmp/census-fl-ok.log footlevel "ON — conversation state read"
+want "footlevel: the levelling listed" /tmp/census-fl-ok.log "footlevel  t" "body  -12.6 deg, levelling by +12.6"
+want "footlevel: its settle listed" /tmp/census-fl-ok.log "footlevel  t" "settled at -0.1 deg"
+want "footlevel: the account" /tmp/census-fl-ok.log footlevel "1 move(s), 1 settled, 12.6 deg in all, worst 12.6 deg; 0 flip(s), 0 give-up(s)"
+absent "footlevel: levelled in 0.9 s -> no FAIL" /tmp/census-fl-ok.log "FAIL  footlevel"
+plant /tmp/census-fl-gu.log "$flon" "$flst" '[  999976.200] inject  footlevel: GAVE UP at -12.4 deg — the last move shifted the body +0.2 deg; nothing more is pushed until the body moves or he leaves the foot' "$(flper 1 9.5 9.5)"
+want "footlevel: a give-up -> FAIL" /tmp/census-fl-gu.log "FAIL|  - " "footlevel: GAVE UP 1 time(s)"
+plant /tmp/census-fl-long.log "$flon" "$flst" "$flse" "$(flper 0 7.5 7.5)"
+want "footlevel: 7.5 s off level -> FAIL" /tmp/census-fl-long.log "FAIL|  - " "stayed past 3 deg off level for 7.5 s"
+plant /tmp/census-fl-old.log '[  999970.000] layer   declrot: ON FOOT — declaring head-look'"'"'s written angle'
+want "footlevel: walking in a build without it -> said" /tmp/census-fl-old.log footlevel "this build does not level the body on foot"
+absent "footlevel: no walking, no footlevel -> silent" "$BASE" footlevel
+
 # ------------------------------------------ copysync: the runtime's queue waits for the copy
 # NVIDIA gives the runtime its own queue, and nothing ordered it with the copy
 # into its images (2026-11-21). Same guard on the formats.
