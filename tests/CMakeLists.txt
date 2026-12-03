@@ -247,7 +247,7 @@ add_executable(x4vr_test_camscan camscan.cpp)
 # entry lookup, and a LIVE hardware watchpoint with decoy threads. Needs
 # perf_event_paranoid <= 2; says SKIP otherwise. Self-checking.
 add_executable(x4vr_test_camwatch camwatch.cpp)
-# X4VR_HEADLOOK_WRITE: X4's matrix convention against take 319's own stored
+# Head-look's camera write: X4's matrix convention against take 319's own stored
 # matrices, the parameter and base refusals, the target, and the code sites
 # against the real binary. Self-checking.
 add_executable(x4vr_test_camwrite camwrite.cpp)
@@ -320,30 +320,5 @@ add_executable(x4vr_test_spirv_names spirv_names.cpp)
 add_executable(x4vr_test_content_fork content_fork.cpp)
 target_link_libraries(x4vr_test_camwatch PRIVATE Threads::Threads)
 
-# Task #73's lag, and the lead that removes it. Drives the real head_look_step
-# against a model of X4's camera. Its claim to being more than a story is that
-# it independently reproduces take 136 -- kp 1.0 spinning too fast to read --
-# from arithmetic alone. Self-checking: no runner script.
-add_executable(x4vr_test_servo_lag servo_lag.cpp)
-
-# Task #75: servo_lag's plant steps once per servo step. X4's camera reports at
-# 30-60 Hz while X4VR_TICK_HZ drives the servo at 90, so that 1:1 assumption is
-# exactly what cannot be assumed -- this drives the same real head_look_step()
-# against a plant whose REPORT rate is decoupled from the step rate, and reports
-# the same slam statistic the poselag stream measures. Self-checking: no runner
-# script.
-add_executable(x4vr_test_servo_rate servo_rate.cpp)
-
-# Task #73's open-loop identification sequence, checked before a take is spent
-# on it: that it never drives X4's camera into the clamp during a measured
-# phase, and that the trace it produces can actually tell the candidate plants
-# apart. Self-checking: no runner script.
-add_executable(x4vr_test_plantid plantid.cpp)
-
-# Task #75: X4's latency band, measured with the servo RUNNING. plantid needs
-# the servo out of the loop for four minutes; this recovers the same band from
-# an exogenous dither the servo does not know it is sending, which is what makes
-# closed-loop identification valid. Proves the recovery on planted bands, proves
-# it refuses when the dither is off, and measures the amplitude needed rather
-# than guessing one into a player's headset. Self-checking: no runner script.
-add_executable(x4vr_test_dither_id dither_id.cpp)
+# The mouse-look servo's tests (servo_lag, servo_rate, plantid, dither_id) went
+# with the servo in the knob cleanup of 2026-12-03: head-look is a camera write.

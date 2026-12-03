@@ -84,7 +84,7 @@ grep -q 'written' "$PROF/content-x4vrmod.xml" && ok "the write went into the for
 out=$(run cat "$PROF/content.xml")
 [[ "$out" != *x4vrmod_* ]] && ok "retired ids: not added to a fork without them" \
     || bad "retired ids were added — got: $out"
-out=$(X4VR_HEADLOOK_WRITE=1 run cat "$PROF/content.xml")
+out=$(run cat "$PROF/content.xml")
 [[ "$out" == *"$on"* && "$out" != *x4vrmod_* ]] \
     && ok "write mode: x4vrmod ON, nothing else of ours" \
     || bad "write mode: not x4vrmod alone — got: $out"
@@ -95,8 +95,8 @@ printf '<content>\n  %s\n  %s\n  %s\n  %s\n</content>\n' \
     '<extension id="x4vrmod_headlook" enabled="false"/>' \
     '<extension id="x4vrmod_lookaround_old" enabled="true"/>' > "$PROF/content-x4vrmod.xml"
 : > "$T/log"
-for spd in "" 1; do
-    out=$(X4VR_HEADLOOK_WRITE=1 X4VR_HEADLOOK_SPEED_EXT=$spd run cat "$PROF/content.xml")
+for spd in ""; do
+    out=$(run cat "$PROF/content.xml")
     [[ "$out" == *'<extension id="x4vrmod_lookaround" enabled="false"/>'* &&
        "$out" == *'<extension id="x4vrmod_nosway" enabled="false"/>'* &&
        "$out" == *'<extension id="x4vrmod_headlook" enabled="false"/>'* &&

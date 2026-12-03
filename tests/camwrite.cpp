@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH x4vrmod-linking-exception
 //
-// X4VR_HEADLOOK_WRITE's arithmetic and its refusals, checked without X4.
+// Head-look's camera write: its arithmetic and its refusals, checked without X4.
 //
 // The matrix convention is checked against X4's OWN stored matrices: take
 // 319's thirteen raw samples of camera+0x5b0. Each row set is reduced to the

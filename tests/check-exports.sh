@@ -39,7 +39,8 @@ else
     # step. connect was interposed for years without being checked here. The
     # read family (read pread pread64 close mmap fread fread_unlocked fclose)
     # served only the archive patch, and left with it (2026-12-03): every read
-    # X4 makes no longer passes through the injector.
+    # X4 makes no longer passes through the injector. SDL_GetKeyboardState held
+    # MOUSELOOK's F13 and left with the mouse-look path (2026-12-03).
     REQUIRED="
 fopen fopen64
 access __xstat __xstat64 __lxstat
@@ -48,7 +49,7 @@ setenv putenv unsetenv connect
 SDL_GetWindowSize SDL_GetWindowSizeInPixels
 SDL_PeepEvents SDL_WaitEvent SDL_PumpEvents
 SDL_GetMouseState SDL_WarpMouseInWindow SDL_SetWindowRelativeMouseMode
-SDL_GetKeyboardState SDL_SetCursor SDL_CreateColorCursor
+SDL_SetCursor SDL_CreateColorCursor
 SDL_GetJoysticks SDL_OpenJoystick SDL_OpenGamepad
 SDL_IsGamepad SDL_GetJoystickAxis SDL_AddGamepadMappingsFromFile
 luaL_loadbuffer luaL_loadfile

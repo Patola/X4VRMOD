@@ -65,7 +65,6 @@ extern char **environ;
 #include "x4vr_inputmap.hpp"
 #include "../common/x4vr_camring.hpp"
 #include "../common/x4vr_headlook.hpp"
-#include "../common/x4vr_plantid.hpp"
 #include "x4vr_riprel.hpp"
 #include "x4vr_camscan.hpp"
 #include "x4vr_camwatch.hpp"
@@ -727,16 +726,13 @@ bool extensions_enabled() {
     return on;
 }
 
-// X4VR_HEADLOOK_WRITE=1: head-look written into X4's free-look matrix
-// instead of MOUSELOOK (x4vr_camwrite.hpp).
-bool headlook_write_enabled() {
-    static const bool on = x4vr::env_on("X4VR_HEADLOOK_WRITE", false);
-    return on;
-}
-
-// X4VR_HEADLOOK_MENU_CENTRE -- X4's camera back to centre while the HUD is
-// down in the cockpit (the map and every full-screen menu). **ON by default
-// with X4VR_HEADLOOK_WRITE; =0 restores take 328B for a bisect.**
+// Head-look is written into X4's free-look matrix (x4vr_camwrite.hpp): the
+// only path since the knob cleanup of 2026-12-03, which removed MOUSELOOK's
+// (X4VR_HEADLOOK_WRITE=0, takes up to 328B).
+//
+// X4's camera goes back to centre while the HUD is down in the cockpit (the
+// map and every full-screen menu); X4VR_HEADLOOK_MENU_CENTRE=0 restored take
+// 328B for a bisect until the same cleanup.
 //
 // X4 draws its UI on a plane fixed to the cockpit and seen through the
 // player camera, and hit-tests the pointer by the same projection, so a
@@ -747,10 +743,6 @@ bool headlook_write_enabled() {
 // a written angle STAY, and that also stops the follower from recentring. Take 328B opened the map at -1.99,6.37 and kept
 // it there: 13.6% of X4's UI -- a left wedge widening downwards and the
 // bottom band -- was outside the window, unreachable while visible in VR.
-bool headlook_menu_centre() {
-    static const bool on = x4vr::env_on("X4VR_HEADLOOK_MENU_CENTRE", true);
-    return on;
-}
 // The extension we own (extension/x4vrmod: the look-around limits 180/75
 // and the camera sway off), on in every mod session. Take 321 saw the sway as
 // 1-17 s stretches of up to 22 deg once a written head-look no longer
@@ -1296,7 +1288,8 @@ struct PumpRate {
     // the first read of the next belong to a window, and dropping them would
     // bias `published` down by exactly the loss being measured.
     uint64_t updates_mark = 0, updates_last = 0;
-    // Ticks the freshness gate would have refused; 0 unless X4VR_HEADLOOK_UNGATED.
+    // Ticks the freshness gate would have refused: 0 since the ungate
+    // experiment went (2026-12-03); kept for the pumprate line's format.
     uint64_t ungated_ticks = 0;
     // Every tick that reached the servo, whatever let it through.
     uint64_t acted = 0;
@@ -1449,16 +1442,6 @@ std::atomic<bool> g_in_cockpit{false};
 // default that is indistinguishable from a measurement is the same defect this
 // file keeps paying for; the census refuses instead.
 std::atomic<bool> g_view_known{false};
-// Take 126 measured raw=48 for the apostrophe: on Linux this is the X11
-// keycode, which is the evdev code plus 8. Settable so a run can test whether
-// our key activates free-look with no real press to seed it -- the one thing
-// take 126 could not separate, because the same press both activated mouselook
-// and donated the field.
-std::atomic<uint32_t> g_key_raw{[] {
-    const char *e = getenv("X4VR_HEADLOOK_RAW");
-    return e && *e ? (uint32_t)atoi(e) : 0u;
-}()};
-std::atomic<bool> g_key_raw_seen{getenv("X4VR_HEADLOOK_RAW") != nullptr};
 
 
 // Observation only. Enough samples to establish the coordinate space and
@@ -1507,9 +1490,6 @@ extern "C" x4vr::HeadShared *x4vr_head_state() {
 
 namespace {
 
-// True only while a located head pose is arriving and head-look is armed.
-std::atomic<bool> g_headlook_active{false};
-
 // Which of X4's eight numpad free-look keys are held right now, as a bitmask
 // over kPanKeys below. Set from the event drain, read by the pan probe.
 std::atomic<unsigned> g_pan_keys{0};
@@ -1530,18 +1510,9 @@ constexpr unsigned kNumPanKeys = sizeof(kPanKeys) / sizeof(kPanKeys[0]);
 // it, and X4 polls input from one thread.
 x4vr::HeadLook g_headlook;
 
-bool headlook_key_held() {
-    // Only while the head is actually driving. Holding X4's free-look modifier
-    // when nothing is publishing a pose would leave the game in mouselook with
-    // no one steering it.
-    return g_headlook_active.load(std::memory_order_relaxed);
-}
-
-// The scancode our rebound free-look key sits on. Must agree with
-// x4vr::headlook_code(); SDL_SCANCODE_F13 is 104 and X4's INPUT_KEYCODE_F13 is
-// the same physical key. Declared here rather than included, because this file
-// deliberately has no SDL headers -- SDL2 and SDL3 share this process tree.
-int headlook_scancode() { return 104; } // SDL_SCANCODE_F13
+// (headlook_key_held, headlook_scancode: MOUSELOOK's F13 hold, gone with the
+// mouse-look path, 2026-12-03. The inputmap still binds MOUSELOOK to F13, which
+// no keyboard sends, so X4's own mouse-look cannot fight the write.)
 
 } // namespace
 
@@ -1836,17 +1807,6 @@ void note_key_event(const Sdl3KeyEvent *k, const char *via, int action) {
         else
             w.fetch_and(~bit, std::memory_order_relaxed);
         g_fp_key_events.fetch_add(1, std::memory_order_relaxed);
-    }
-    // `raw` is the platform scancode -- the evdev code on Linux -- and ours is
-    // zero because we have no way to derive it. It is the last field that still
-    // differs from a real press, so a real one of OUR key donates it, exactly
-    // as a real motion event donates windowID.
-    if (!ours && (int)k->scancode == headlook_scancode() && k->raw &&
-        !g_key_raw_seen.exchange(true, std::memory_order_relaxed)) {
-        g_key_raw.store(k->raw, std::memory_order_relaxed);
-        X4VR_LOG("headlook: sampled raw=%u from a real press of scancode %d; "
-                 "synthetic keys will carry it",
-                 (unsigned)k->raw, headlook_scancode());
     }
     // Track the free-look keypad BEFORE the budget below, and log every
     // transition uncapped. The budget exists to stop one repeating key from
@@ -2169,8 +2129,8 @@ extern "C" int luaL_loadfile(void *L, const char *filename) {
 //
 // **Logged before it is trusted.** Which frame it reports in, degrees or
 // radians, and whether it follows free-look at all are unknown; nothing here
-// assumes an answer. Gated behind X4VR_CAMREAD so calling an unknown game
-// function every frame is opt-in and reversible.
+// assumes an answer. (It was gated behind X4VR_CAMREAD while unknown; read
+// every tick since the knob cleanup of 2026-12-03.)
 struct X4Rotation {
     float yaw, pitch, roll;
 };
@@ -2178,13 +2138,8 @@ struct X4Rotation {
 // X4 reports radians; every angle on our side is degrees.
 static constexpr float kRad2Deg = 57.2957795130823f;
 
-// Whether the readback DRIVES the loop or is merely reported. Separate from
-// X4VR_CAMREAD so a run can observe without changing behaviour, which is how
-// take 135 established the units without risking anything.
-static const bool g_camloop = [] {
-    const char *e = getenv("X4VR_CAMLOOP");
-    return e && *e && *e != '0';
-}();
+// The readback is checked against our command every tick (X4VR_CAMLOOP=1
+// in every take since 135; the switch went in the knob cleanup of 2026-12-03).
 
 // **Ask X4 which view it is in, instead of inferring it from motion.**
 //
@@ -3364,16 +3319,10 @@ static void hoverview_report() {
              (unsigned long long)v[4], (unsigned long long)v[0]);
 }
 
-static bool camread_enabled() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_CAMREAD");
-        return e && *e && *e != '0';
-    }();
-    return on;
-}
-
+// X4's camera, read back every tick (GetCameraRotation). Always read since the
+// knob cleanup of 2026-12-03 (X4VR_CAMREAD=1 was in every take since 135).
 // False if the symbol is absent, which is not an error: a future X4 could stop
-// exporting it and the open-loop integrator still works without it.
+// exporting it, and the write itself does not need it.
 static bool x4_camera_rotation(X4Rotation *out) {
     using Fn = X4Rotation (*)();
     static Fn fn = [] () -> Fn {
@@ -3426,87 +3375,17 @@ static bool panprobe_enabled() {
     return on;
 }
 
-// Task #73's open-loop plant identification. Replaces the servo entirely for
-// the length of the run, so this is never something to leave on by accident.
-static std::atomic<bool> g_plantid_done{false};
+// Task #73's plant identification (X4VR_PLANTID) and task #75's dither
+// (X4VR_DITHER) measured the mouse-look servo's plant; they went with it in
+// the knob cleanup of 2026-12-03.
 
-static bool plantid_enabled() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_PLANTID");
-        return e && *e && *e != '0';
-    }();
-    return on;
-}
-
-// **Task #75: the exogenous dither, for measuring X4's latency band IN PLAY.**
-//
-// `plantid` takes the servo out of the loop for four minutes and cannot run
-// while anyone is playing. This is a few mouse counts the servo does not know it
-// is sending -- white, from an LFSR, so uncorrelated with the head, the camera
-// and the command. That independence is the whole basis of closed-loop
-// identification; correlating the command against the camera instead recovers
-// the controller along with the plant.
-//
-// **A white DELTA, not the difference of a white position.** X4 integrates
-// deltas, so `delta cam = P (*) u` convolves against the delta sequence and the
-// instrument has to match it. Four estimators died of differencing a position
-// sequence to keep its offset bounded -- see tests/dither_id.cpp. The offset does
-// not need bounding: the servo is a regulator and suppresses it, and capping the
-// walk destroys the whiteness the method depends on (12.6% of draws reflected at
-// +-3 inside +-6, and a planted fixed delay came back 2.51 instead of 2.00).
-//
-// Counts per tick. 2 is what tests/dither_id.cpp measured as sufficient; 0 is off
-// and is the default, because this puts a real tremor in the view.
-static int dither_counts() {
-    static const int n = [] {
-        const char *e = getenv("X4VR_DITHER");
-        const int v = (e && *e) ? atoi(e) : 0;
-        return v < 0 ? 0 : (v > 16 ? 16 : v);
-    }();
-    return n;
-}
-
-// The same LFSR tests/dither_id.cpp validates the recovery against. Taps
-// 0/2/3/5 over 16 bits; the sign is the low bit.
-static int dither_next(int counts) {
-    static uint16_t lfsr = 0xACE1u;
-    const uint16_t bit = (uint16_t)(((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^
-                                     (lfsr >> 5)) & 1u);
-    lfsr = (uint16_t)((lfsr >> 1) | (bit << 15));
-    return (lfsr & 1u) ? counts : -counts;
-}
-
-// Task #73's per-pose lag samples. On by its own knob, and implied by the A/B
-// -- a run that asks for the comparison always produces the measurement that
-// judges it, rather than depending on a second flag being remembered.
-// Which arm of the kp A/B is live, published for `lagsample` to stamp. -1 when
-// the A/B is not running, so the scorer can tell "one arm" from "no A/B".
-static std::atomic<int> g_kp_arm{-1};
-// Which ratefix arm the code TOOK, so lagsample stamps the branch rather than
-// re-deriving it from a timestamp. [[record-the-branch-dont-recompute-it]].
-static std::atomic<int> g_ratefix_arm{-1};
-static std::atomic<int> g_ungate_arm{-1};
+// Task #73's per-pose lag samples (X4VR_HEADLOOK_LAGLOG): the head against X4's
+// camera, every tick. Debug level.
 
 static bool lag_log_enabled() {
     static const bool on = [] {
         const char *e = getenv("X4VR_HEADLOOK_LAGLOG");
-        if (e && *e && *e != '0')
-            return true;
-        const char *ab = getenv("X4VR_HEADLOOK_LEAD_AB");
-        if (ab && *ab && atof(ab) > 0.0)
-            return true;
-        // The kp A/B's whole acceptance check is this stream. Arming one without
-        // the other would produce a run that cannot be scored, which is the
-        // failure take 293 already paid for.
-        const char *kab = getenv("X4VR_HEADLOOK_KP_AB");
-        if (kab && *kab && atof(kab) > 0.0)
-            return true;
-        // Same for the ratefix A/B, and for the same reason.
-        const char *rab = getenv("X4VR_HEADLOOK_TAU_AB");
-        if (rab && *rab && atof(rab) > 0.0)
-            return true;
-        const char *uab = getenv("X4VR_HEADLOOK_UNGATED_AB");
-        return uab && *uab && atof(uab) > 0.0;
+        return e && *e && *e != '0';
     }();
     return on;
 }
@@ -3576,11 +3455,9 @@ static void panprobe_tick() {
 // Defined below with the rest of the mouse half; declared here because the
 // tick is what drives it and reads better next to the arithmetic.
 void send_mouse_delta(int dx, int dy);
-void send_key_down(int scancode);
 static void push_our_event(void *ev);
-void send_key(int scancode, bool down);
 
-// ------------------------------------------------ X4VR_HEADLOOK_WRITE=1
+// ------------------------------------------------ head-look's camera write
 //
 // Head-look WITHOUT MOUSELOOK: the head's yaw/pitch written straight into X4's
 // free-look state, the camera's own local matrix (camera+0x5b0..), every tick.
@@ -3607,8 +3484,8 @@ struct CamWrite {
     // stop, not by its parameters.
     float sway_deg = 0.f, sway_m = 0.f, sway_run_deg = 0.f, sway_run_m = 0.f;
     bool sway_seen = false;
-    uint64_t writes = 0, failed = 0, refused = 0, mouselook_downs = 0;
-    // X4VR_HEADLOOK_MENU_CENTRE: HUD-down periods in the cockpit that were
+    uint64_t writes = 0, failed = 0, refused = 0;
+    // Menu centring: HUD-down periods in the cockpit that were
     // centred, and the writes that did it -- kept apart from `writes`, which
     // the scorer reads as the head's.
     uint64_t centre_periods = 0, centre_writes = 0;
@@ -3886,7 +3763,7 @@ static void camwrite_report(bool final) {
              final ? " (final)" : "", (unsigned long long)g_camwrite.writes,
              (unsigned long long)g_camwrite.failed,
              (unsigned long long)g_camwrite.refused, g_camwrite.yaw,
-             g_camwrite.pitch, (unsigned long long)g_camwrite.mouselook_downs,
+             g_camwrite.pitch, 0ull /* MOUSELOOK: never, since 2026-12-03 */,
              (unsigned long long)g_camwrite.centre_periods,
              (unsigned long long)g_camwrite.centre_writes,
              (unsigned long long)g_camwrite.seated_ticks, sway);
@@ -5523,9 +5400,9 @@ static bool x4_player_ship_ids(uint64_t *controlled, uint64_t *occupied) {
 // nothing (takes 334/335); the patch retargets that one jne so walking
 // composes the player and then the camera's own rotation -- ours -- and
 // nothing else (x4vr_foot.hpp). Patched at load, before X4 has run a frame,
-// as X4VR_CSM_COVER is; it lives in memory only. Needs X4VR_HEADLOOK_WRITE:
-// without the write nothing owns +0x5b0 on foot, and a stale cockpit angle
-// would be composed into the walking view.
+// as X4VR_CSM_COVER is; it lives in memory only. The write owns +0x5b0 on
+// foot (without it a stale cockpit angle would be composed into the walking
+// view); since 2026-12-03 the write is head-look's only path.
 static bool headlook_foot_asked() {
     static const bool on = x4vr::env_on("X4VR_HEADLOOK_FOOT", false);
     return on;
@@ -5753,10 +5630,6 @@ static void foot_patch_at_start() {
         X4VR_LOG("milestone: head-look on foot REFUSED — %s. Quit and tell me.",
                  why);
     };
-    if (!headlook_write_enabled()) {
-        refuse("X4VR_HEADLOOK_FOOT needs X4VR_HEADLOOK_WRITE=1");
-        return;
-    }
     // Take 336's retarget of the jne at 0x192a2f3 is RETIRED: that branch is
     // the cockpit's (head-look doubled there). This is the second patch,
     // Patola's approval of 2026-10-27: the NULL-controller exit at 0x1929ffd,
@@ -5847,10 +5720,6 @@ static void extview_patch_at_start() {
         X4VR_LOG("milestone: head-look in the external views REFUSED — %s. "
                  "Quit and tell me.", why);
     };
-    if (!headlook_write_enabled()) {
-        refuse("X4VR_HEADLOOK_EXTERNAL needs X4VR_HEADLOOK_WRITE=1");
-        return;
-    }
     auto rd = [](uintptr_t va, void *o, size_t n) { return x4_read(va, o, n); };
     uintptr_t bad = 0;
     if (!verify_sites(rd, &bad) || !early_site_ok(&bad)) {
@@ -6222,86 +6091,10 @@ static int x4_cinematic_camera() {
     return scene_vt != player_vt ? 1 : 0;
 }
 
-// **Task #75's fix: where the tick's cadence comes from.**
-//
-// 0 = X4's event drain, exactly as every take so far. Anything else is a rate in
-// Hz, driven by a thread of ours.
-//
-// Take 284 measured the drain delivering 46.5 ticks/s against 89.9 poses
-// published, and `fresh / min(pump, published)` at 0.79 -- the polls arrive in
-// bursts, so publish intervals go unvisited even in windows that polled at
-// 422 Hz. The deficit is phase, not capacity, which is why polling harder is not
-// the answer and a cadence of our own is.
-//
-// It MOVES the tick; it never adds a second caller. headlook_tick keeps
-// non-atomic state -- `last_updates`, `stale`, the inputrate counters, the whole
-// of g_headlook -- so two threads in it would corrupt the servo, not merely
-// race a statistic. `tick_guard` below turns that constraint into something that
-// reports rather than something I have to remember.
-// **X4VR_TICK_HZ IS HARMFUL. Do not set it, and do not reach for it to raise
-// X4's camera rate.** It is kept only so the takes that measured the damage can
-// be reproduced.
-//
-// It does exactly what it says -- it moves the servo tick off X4's event drain
-// onto a thread of our own at the requested rate -- and that move is the defect.
-// `headlook_tick()` is normally called from INSIDE the `SDL_PeepEvents`
-// interception below, so the mouse event it pushes is consumed by the very
-// `while (SDL_PollEvent(&e))` loop it was pushed into. Measured residency in
-// X4's queue, over the windows that actually pushed motion:
-//
-//   default (servo on the drain)    take 291   0.01 ms mean, 0.01 median
-//   X4VR_TICK_HZ=90 (own thread)    take 292  16.79 ms mean, 19.89 median
-//
-// Roughly 17 ms of pure added latency, and it lands on a loop whose stability
-// depends on total delay measured in TICKS -- so raising the rate shortens the
-// tick and charges the same milliseconds twice. `tests/servo_rate.cpp` section 9
-// drives the real servo from those measured rates and reproduces both outcomes:
-// 0.0% slam at the default against a measured 0.0%, and 32.3% at 90 Hz against a
-// measured 20.3%.
-//
-// Every session that ever went wild had this knob set:
-//
-//   285b-s2  70.7 Hz  WILD (7.1%)      287b  69.7 Hz  WILD (7.5%)
-//   292      75.8 Hz  WILD (20.3%)     285b-s1  68.6 Hz  calm -- UNEXPLAINED
-//
-// s1 is the one session with the knob that stayed calm and nothing measured
-// separates it from s2; that is still open (#75). It is not a reason to use the
-// knob. The camera-rate win it was added for is real (28.2 -> 54.5 Hz in s1) and
-// unusable: a camera slamming between X4's stops is a far worse VR defect than
-// the jitter it was meant to reduce, and there are no cosmetic defects in VR.
-static int tick_hz() {
-    static const int hz = [] {
-        const char *e = getenv("X4VR_TICK_HZ");
-        const int v = e && *e ? atoi(e) : 0;
-        // 400 Hz is far above any display rate and still 45x below take 119's
-        // 18 kHz drain. Above that the push rate itself becomes the hazard.
-        const int clamped = (v < 0 || v > 400) ? 0 : v;
-        // Said once, at the point of use, because a knob documented only in
-        // docs/ is a knob whose warning is not read by whoever sets it.
-        //
-        // **Gated on the variable being SET, not on the value surviving the
-        // clamp.** `X4VR_TICK_HZ=500` asks for the harmful behaviour just as
-        // plainly as `=90` does; gating on `clamped` would have said nothing at
-        // all about the run that asked loudest. Intent, never outcome.
-        if (e && *e) {
-            X4VR_LOG("tick: X4VR_TICK_HZ=%s — this knob is HARMFUL and is kept "
-                     "only to reproduce takes 285b/287b/292. It moves the servo "
-                     "off X4's event drain, which measured +17 ms of queue "
-                     "latency (0.01 ms -> 19.89 ms median) and made the camera "
-                     "slam between X4's stops in 3 of the 4 sessions that used "
-                     "it.", e);
-            if (clamped)
-                X4VR_LOG("tick: driving the servo at %d Hz on our own thread — "
-                         "expect this run to be unstable.", clamped);
-            else
-                X4VR_LOG("tick: %s is outside 1..400 and was IGNORED — the servo "
-                         "stays on X4's drain, which is the good path. The run "
-                         "is NOT testing what its command line asked for.", e);
-        }
-        return clamped;
-    }();
-    return hz;
-}
+// The tick runs on X4's event drain, X4's own thread. X4VR_TICK_HZ moved it to
+// a thread of ours, measured harmful (+17 ms of queue latency, the camera
+// slamming between X4's stops: takes 285b/287b/292), and went with the
+// mouse-look servo it timed in the knob cleanup of 2026-12-03.
 
 // ------------------------------------------------ on foot, the body level
 //
@@ -6464,220 +6257,30 @@ void headlook_tick() {
             static std::atomic<bool> said{false};
             if (!said.exchange(true, std::memory_order_relaxed))
                 X4VR_LOG("headlook: TWO THREADS are in headlook_tick (%lu and "
-                         "%lu). The servo's state is not atomic, so this "
-                         "corrupts the command rather than just the counters. "
-                         "X4VR_TICK_HZ is supposed to MOVE the tick, not add a "
-                         "caller — the drain's call is not being suppressed.",
+                         "%lu). Its state is not atomic, so this corrupts the "
+                         "write rather than just the counters: only X4's event "
+                         "drain may call it.",
                          prev, me);
         }
     }
     g_pumprate.entered++;
 
     static x4vr::HeadShared *hs = x4vr_head_state();
-    static const float gain = [] {
-        const char *e = getenv("X4VR_HEADLOOK_GAIN");
-        return e && *e ? (float)atof(e) : 0.0f;
-    }();
+    // The camera write is head-look's only path. The mouse-look actuator
+    // (X4VR_HEADLOOK_WRITE=0: X4's MOUSELOOK held, a servo pushing mouse
+    // motion -- takes up to 328B) went in the knob cleanup of 2026-12-03 with
+    // its servo, its tuning and A/Bs (gain, kp, lead, the rate fix, the
+    // freshness ungate, the yaw-limit A/B), the plant identification and the
+    // instruments that measured only it. The scorer keys write mode on this
+    // line in logs whose run line no longer says X4VR_HEADLOOK_WRITE=1.
     static const bool once = [] {
-        X4VR_LOG("headlook: armed, scancode %d, gain %s", headlook_scancode(),
-                 getenv("X4VR_HEADLOOK_GAIN")
-                     ? getenv("X4VR_HEADLOOK_GAIN")
-                     : "UNSET — commands nothing until calibrated");
+        X4VR_LOG("headlook: armed — the camera write is head-look's only path");
         return true;
     }();
     (void)once;
-    g_headlook.gain_deg_per_count = gain;
-    static const float kp = [] {
-        const char *e = getenv("X4VR_HEADLOOK_KP");
-        return e && *e ? (float)atof(e) : 0.0f;
-    }();
-    if (kp > 0.0f)
-        g_headlook.servo_kp = kp;
-
-    // **Task #75: the read-back plausibility guard, ON by default.** See
-    // observe_max_jump_deg in x4vr_headlook.hpp for the measurement. The knob
-    // exists so an earlier take can be reproduced exactly (0 = unguarded), not
-    // as a tuning dial -- the threshold is 3 * max_step, which is the dead time
-    // times the step ceiling and not a free parameter.
-    // **Task #75 take 295: the rate fix, and its A/B.**
-    //
-    // X4VR_HEADLOOK_RATEFIX is the TIME CONSTANT in milliseconds. kp_eff is
-    // dt/tau and the step ceiling is X4VR_HEADLOOK_MAXRATE * dt, so the loop
-    // answers in the same time however often it runs — and the two are
-    // INDEPENDENT, which take 295 is the reason for.
-    //
-    // **Take 295 ran the coupled version and the frustum span.** One knob set
-    // both, so asking for tau 40 also took the slew from 600 to 1200 deg/s.
-    // ARM_B: steps of 32.77 deg against a ceiling of 12, lag 448-2072 ms
-    // against the control arm's 41-153, 39 of the run's 40
-    // saturated-with-head-centred commands, and 898 of its 901 read-back
-    // refusals.
-    //
-    // Swept offline in the SATURATING regime (servo_rate.cpp section 12), slew
-    // held at 600, against the measured 60 ms dead time:
-    //
-    //   tau ms   worst |cam| against an 85 limit
-    //      200         50.14   clean
-    //      140         71.88   clean
-    //      110         81.88   clean
-    //       80         92.35   SPINS   <- today's equivalent
-    //       40         96.49   SPINS
-    //
-    // So the safe direction is LONGER, not shorter. Do not ask a take for tau
-    // under 110 until the dead time itself is smaller.
-    //
-    // X4VR_HEADLOOK_RATEFIX_AB alternates it against OFF every N seconds, which
-    // is the only honest control: the two arms then differ in this and nothing
-    // else, including the scene and the player's mood.
-    // **RENAMED, and the old name is now fatal on purpose.**
-    //
-    // X4VR_HEADLOOK_RATEFIX meant "nominal Hz" in take 295 and "tau in ms"
-    // after the knob was split. Re-running take 295's command line therefore
-    // ran a DIFFERENT experiment under the same name — tau 100 ms and slew 600
-    // instead of tau 40 and slew 1200 — and nothing in the log said so. A knob
-    // whose meaning changes silently makes every stored command line a trap.
-    static const float ratefix = [] {
-        if (const char *old_name = getenv("X4VR_HEADLOOK_RATEFIX")) {
-            if (*old_name)
-                X4VR_LOG("headlook: !! X4VR_HEADLOOK_RATEFIX=%s is the OLD name "
-                         "and meant nominal Hz; it now means tau in ms and is "
-                         "IGNORED. Use X4VR_HEADLOOK_TAU_MS. This run is NOT "
-                         "testing what its command line asked for.", old_name);
-        }
-        const char *e = getenv("X4VR_HEADLOOK_TAU_MS");
-        return e && *e ? (float)atof(e) : 0.0f;
-    }();
-    static const float maxrate = [] {
-        const char *e = getenv("X4VR_HEADLOOK_MAXRATE");
-        return e && *e ? (float)atof(e) : 600.0f;
-    }();
-    g_headlook.rate_fix_max_rate_deg_s = maxrate;
-    if (ratefix > 0.0f)
-        g_headlook.rate_fix_tau_ms = ratefix;
-    static const double ratefix_ab = [] {
-        const char *e = getenv("X4VR_HEADLOOK_TAU_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    if (ratefix_ab > 0.0 && ratefix > 0.0) {
-        static const double t0 = mono_seconds();
-        const long phase = (long)((mono_seconds() - t0) / ratefix_ab);
-        const bool on = (phase & 1) != 0;
-        static long last_phase = -1;
-        g_headlook.rate_fix_tau_ms = on ? ratefix : 0.0f;
-        g_ratefix_arm.store(on ? 1 : 0, std::memory_order_relaxed);
-        if (phase != last_phase) {
-            last_phase = phase;
-            X4VR_LOG("headlook: ratefix %s (tau %.0f ms, slew %.0f deg/s, "
-                     "A/B phase %ld, %.0f s)",
-                     on ? "ARM_B" : "control (off)", on ? ratefix : 0.0f,
-                     maxrate, phase, ratefix_ab);
-        }
-    } else if (ratefix > 0.0f) {
-        static const bool rf_once = [] {
-            X4VR_LOG("headlook: ratefix ON, tau %.0f ms, slew %.0f deg/s — "
-                     "no A/B, so this run has no control arm",
-                     g_headlook.rate_fix_tau_ms,
-                     g_headlook.rate_fix_max_rate_deg_s);
-            return true;
-        }();
-        (void)rf_once;
-    }
-
-    static const bool jump_once = [] {
-        const char *e = getenv("X4VR_HEADLOOK_OBSERVE_JUMP");
-        if (e && *e) {
-            g_headlook.observe_max_jump_deg = (float)atof(e);
-            X4VR_LOG("headlook: observe guard %s (%.1f deg, %d refusal budget)",
-                     g_headlook.observe_max_jump_deg > 0.0f ? "set" : "DISABLED",
-                     g_headlook.observe_max_jump_deg,
-                     g_headlook.observe_max_refusals);
-        } else {
-            X4VR_LOG("headlook: observe guard %.1f deg (default), refusal "
-                     "budget %d — a read-back further than this from our own "
-                     "command did not come from us",
-                     g_headlook.observe_max_jump_deg,
-                     g_headlook.observe_max_refusals);
-        }
-        return true;
-    }();
-    (void)jump_once;
-
-    // **Task #75: the servo overshoots its own target, and kp is the lever the
-    // arithmetic picks.** Measured offline against the real head_look_step with
-    // the plant unclamped, dead time 3, the limit PAIRED so nothing sits on a
-    // stop. Score is the larger of overshoot and lag, because both are the neck
-    // and the view disagreeing:
-    //
-    //                    350 deg/s  over/lag/worst     500 deg/s worst
-    //   kp 0.25 (today)     22.00 / 16.70 / 22.00           27.17
-    //   kp 0.15             16.59 / 16.70 / 16.70           23.81
-    //   max_step 3           4.40 / 36.08 / 36.08           45.05
-    //
-    // max_step has the best overshoot on that table and the worst worst-case: it
-    // moves the error from forward to backward rather than removing it. kp costs
-    // nothing while the step is saturated -- a clamped step ignores kp, which is
-    // why both rows read the same lag -- and settles faster, 143 ms against 413.
-    //
-    // **kp also scales the lead**, `lead_scale * (1/kp - 1)`: 3.0x at 0.25
-    // becomes 5.67x at 0.15. The arms therefore differ in anticipation as well
-    // as gain, which is honest -- that IS what setting kp does -- but it means a
-    // difference here does not attribute to gain alone. #73 closed the lead as
-    // imperceptible, so this is recorded rather than controlled.
-    //
-    // Alternating inside one run for the reason take 293 taught: comparing arms
-    // across takes let my own protocol instruction change the input distribution
-    // and the run could not be read.
-    static const double kp_ab = [] {
-        const char *e = getenv("X4VR_HEADLOOK_KP_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    static const float kp_b = [] {
-        const char *e = getenv("X4VR_HEADLOOK_KP_B");
-        return e && *e ? (float)atof(e) : 0.15f;
-    }();
-    if (kp_ab > 0.0) {
-        static const double kab_t0 = mono_seconds();
-        static const float kp_a = g_headlook.servo_kp;   // whatever the run set
-        const long phase = (long)((mono_seconds() - kab_t0) / kp_ab);
-        const bool arm_b = (phase & 1) != 0;   // opens on the CONTROL arm
-        g_headlook.servo_kp = arm_b ? kp_b : kp_a;
-        // Stamped, not re-derived. `lagsample` carries it so the scorer reads
-        // the branch the code TOOK rather than recomputing it from timestamps
-        // against the phase lines -- a join that has to get guard bands and
-        // clock skew right, and that can evaluate a different predicate than
-        // this one did.
-        g_kp_arm.store(arm_b ? 1 : 0, std::memory_order_relaxed);
-        static long kab_said = -1;
-        if (phase != kab_said) {
-            kab_said = phase;
-            // Intent, never outcome: if kp somehow fails to reach the servo this
-            // must still name the arm the run ASKED for, or the scorer would
-            // split one population in half and call the null a pass.
-            X4VR_LOG("headlook: kp %s (%.3f, lead %.2fx, A/B phase %ld, %.0f s)",
-                     arm_b ? "ARM_B" : "control", g_headlook.servo_kp,
-                     g_headlook.servo_kp > 0.0f
-                         ? (1.0f / g_headlook.servo_kp - 1.0f) : 0.0f,
-                     phase, kp_ab);
-        }
-    }
-    static const float gpitch = [] {
-        const char *e = getenv("X4VR_HEADLOOK_GAIN_PITCH");
-        return e && *e ? (float)atof(e) : 0.0f;
-    }();
-    g_headlook.gain_pitch_deg_per_count = gpitch;
-    // Task #68: the servo's own ceiling, so an experiment that raises X4's
-    // can be seen at all.
-    //
-    // X4's free-look clamp is data -- libraries/parameters.xml,
-    // `<lookaround><internal maxpitch="35" maxyaw="65">` -- and an extension
-    // can override it. But the servo clamps its TARGET to these limits, so
-    // with them fixed at 65/35 it would never command past the old stop and
-    // the camera could not go there whatever X4's file said. The measurement
-    // would have read "no change" and meant nothing: a guard that cannot
-    // fail, which is how several takes have already been wasted here.
-    //
-    // Default is exactly the shipped 65/35, so every existing run is
-    // unaffected and omitting these is the control.
+    // The limits the write clamps to (x4vr_camwrite.hpp, write_target):
+    // the x4vrmod extension's 180/75 (task #68: X4 clamps its own camera to
+    // parameters.xml's, so these must agree with it).
     static const float ylim = [] {
         const char *e = getenv("X4VR_HEADLOOK_YAW_LIMIT");
         return e && *e ? (float)atof(e) : 0.0f;
@@ -6701,102 +6304,10 @@ void headlook_tick() {
     if (plim > 0.0f)
         g_headlook.pitch_limit_deg = plim;
 
-    // **Task #75: does the camera go unstable because it is NEAR X4's stop?**
-    //
-    // Four episodes have now been ordered against enough preceding calm to be
-    // trusted, and in every one the oscillation starts FIRST and the clamp
-    // follows 0.17-0.66 s later — one of them (292/6) is severe and never
-    // reaches the clamp at all, so contact is not necessary. But in three of the
-    // four the camera was sitting at **61-67 deg** when the oscillation began,
-    // just short of the 65 stop. The head is not the trigger (during episodes it
-    // is nearer centre than when calm, and never past 65), so the region just
-    // inside the stop is the remaining suspect.
-    //
-    // X4VR_HEADLOOK_YAW_LIMIT_AB, in seconds, alternates the servo's yaw limit
-    // between the shipped 65 and the value in X4VR_HEADLOOK_YAW_LIMIT_B. At 40
-    // the servo never asks the camera past 40 deg, so it cannot approach X4's
-    // stop — and if episodes stop with it, the near-stop region is the trigger.
-    //
-    // **Alternated inside one run, not across two takes, and that is not a
-    // convenience.** Episodes are rare (~1 per 2 min of steering) and their rate
-    // varies between sessions for reasons this project has spent days failing to
-    // pin: 285b-s1 and s2 were the same binary and the same knobs, and comparing
-    // them is what produced a finding that had to be withdrawn in full. Two takes
-    // would repeat that exact mistake.
-    static const double ylim_ab = [] {
-        const char *e = getenv("X4VR_HEADLOOK_YAW_LIMIT_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    static const float ylim_b = [] {
-        const char *e = getenv("X4VR_HEADLOOK_YAW_LIMIT_B");
-        return e && *e ? (float)atof(e) : 40.0f;
-    }();
-    if (ylim_ab > 0.0) {
-        static const double ab_t0 = mono_seconds();
-        const long phase = (long)((mono_seconds() - ab_t0) / ylim_ab);
-        // Opens on the CONTROL arm, like the lead A/B: phase 0 is the shipped
-        // limit, so a run that dies early still carries a baseline.
-        const bool narrow = (phase & 1) != 0;
-        g_headlook.yaw_limit_deg = narrow ? ylim_b : 65.0f;
-        static long ab_said = -1;
-        if (phase != ab_said) {
-            ab_said = phase;
-            // Intent, not outcome. If the limit somehow fails to reach the
-            // servo this must still say which arm the run ASKED for, or the
-            // scorer would split one population in half and report a null as a
-            // pass.
-            X4VR_LOG("headlook: yawlimit %s (%.1f deg, A/B phase %ld, %.0f s)",
-                     narrow ? "NARROW" : "control", g_headlook.yaw_limit_deg,
-                     phase, ylim_ab);
-        }
-    }
-
-    // **Task #73's lead, and the A/B that measures it.**
-    //
-    // X4VR_HEADLOOK_LEAD is the scale (1.0 = the full (1/kp - 1) anticipation
-    // the arithmetic calls for; 0 = exactly the servo as it shipped).
-    //
-    // X4VR_HEADLOOK_LEAD_AB, in seconds, alternates the lead on and off inside
-    // ONE run. That is not a convenience: the lag depends on the frame rate,
-    // so two separate takes would differ in frame rate as well as in the lead
-    // and could not tell a servo fix from a frame-time change. Alternating
-    // within a run makes the frame rate a covariate instead of a confound, and
-    // both arms pay the same instrumentation cost.
-    static const float lead_scale = [] {
-        const char *e = getenv("X4VR_HEADLOOK_LEAD");
-        return e && *e ? (float)atof(e) : 0.0f;
-    }();
-    static const double lead_ab = [] {
-        const char *e = getenv("X4VR_HEADLOOK_LEAD_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    bool lead_armed = lead_scale > 0.0f;
-    if (lead_ab > 0.0) {
-        static const double t0 = mono_seconds();
-        const long phase = (long)((mono_seconds() - t0) / lead_ab);
-        lead_armed = (phase & 1) != 0; // the run OPENS on the control arm
-        static long said_phase = -1;
-        if (phase != said_phase) {
-            said_phase = phase;
-            // Intent, not outcome: this records what the run ASKED for. If the
-            // lead turns out not to reach the servo, this line must still say
-            // it was armed, or the scorer would silently compare two identical
-            // arms and report a null as a pass.
-            X4VR_LOG("headlook: lead %s (scale %.2f, A/B phase %ld, %.0f s)",
-                     lead_armed ? "ARMED" : "IDLE",
-                     lead_armed ? (lead_scale > 0.0f ? lead_scale : 1.0f) : 0.0f,
-                     phase, lead_ab);
-        }
-    }
-    g_headlook.lead_scale =
-        lead_armed ? (lead_scale > 0.0f ? lead_scale : 1.0f) : 0.0f;
-
     float yaw = 0.0f, pitch = 0.0f;
     uint64_t updates = 0;
     if (!x4vr::head_share_read(hs, &yaw, &pitch, &updates)) {
         g_pumprate.nopose++;
-        if (g_headlook_active.exchange(false, std::memory_order_relaxed))
-            send_key(headlook_scancode(), false);
         return;
     }
     // The layer's own publish counter, captured before the freshness gate can
@@ -6831,116 +6342,19 @@ void headlook_tick() {
         g_pumprate.skipped++;
     stale = fresh ? 0 : stale + 1;
     last_updates = updates;
-    if (stale > 5000) {
-        if (g_headlook_active.exchange(false, std::memory_order_relaxed))
-            send_key(headlook_scancode(), false);
+    if (stale > 5000)
         return;
-    }
-    g_headlook_active.store(true, std::memory_order_relaxed);
 
-    // **Task #75: the freshness gate is half the dead time, and it is ours.**
-    //
-    // `if (!fresh) return;` makes a tick happen only when a drain poll happens
-    // to find a new pose. Measured, the servo therefore iterates at 41.9 Hz
-    // (take 295) and 52.2 (294) while the drain runs at 84.2 and 103.7 and the
-    // layer publishes at ~89.7 — so roughly half the available iteration rate
-    // is left on the floor by our own gate, not by anything X4 does. Lag is
-    // (1/kp - 1) * tick_period, so that is a factor of two on the complaint.
-    //
-    // **A TIME floor, not a bare removal.** Take 295 measured the drain between
-    // 25 and 325 Hz; ticking the servo at 325 Hz would be take 119's shape
-    // again, and it would also leave the period as irregular as it is now. A
-    // minimum interval bounds the rate AND regularises it, which is the same
-    // wander section 12 charges for the tremble tail.
-    //
-    // Modelled in tests/servo_rate.cpp section 12, saturating regime, take
-    // 295's own rates:
-    //
-    //                                tick ms   lag ms   worst |cam|
-    //   gated (today), ratefix off      23.9    117.0         72.45   clean
-    //         UNGATED, ratefix off      11.9     53.2         78.55   clean
-    //      UNGATED, ratefix tau110      11.9    106.8         68.08   clean
-    //
-    // Lag more than halves and the excursion grows but stays inside the limit.
-    // The model cannot see one real risk: our own injected events lengthen X4's
-    // drain, so doubling the event rate may raise the drain rate that feeds
-    // this — take 119's runaway in miniature, and the reason for the floor.
-    //
-    // 0 (the default) keeps the gate, so every earlier take reproduces.
-    static const double ungate_ms = [] {
-        const char *e = getenv("X4VR_HEADLOOK_UNGATED");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    static const double ungate_ab = [] {
-        const char *e = getenv("X4VR_HEADLOOK_UNGATED_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    bool ungated = ungate_ms > 0.0;
-    if (ungated && ungate_ab > 0.0) {
-        static const double t0 = mono_seconds();
-        const long phase = (long)((mono_seconds() - t0) / ungate_ab);
-        ungated = (phase & 1) != 0;
-        static long said = -1;
-        if (phase != said) {
-            said = phase;
-            X4VR_LOG("headlook: ungate %s (floor %.1f ms, A/B phase %ld, %.0f s)",
-                     ungated ? "ARM_B" : "control (gated)", ungate_ms, phase,
-                     ungate_ab);
-        }
-    }
-    g_ungate_arm.store(ungated ? 1 : 0, std::memory_order_relaxed);
-    // **The floor is measured from the last tick of ANY kind.** Measuring it
-    // from the last UNGATED tick, which is what this did first, does not bound
-    // the rate at all: a fresh tick followed 2 ms later by a stale one would
-    // both run, and the cap it exists to enforce would be advisory. The whole
-    // point of the floor is that take 295 measured X4's drain spiking to
-    // 325 Hz.
-    static double last_tick_s = 0.0;
-    const double now_s = mono_seconds();
-    if (!fresh) {
-        if (!ungated)
-            return; // nothing new to act on; acting anyway is what take 119 did
-        // Ungated: act on the LATEST pose even though it has not changed. For a
-        // proportional servo that is simply another correction toward the same
-        // target, not a double-count — the error shrinks each time.
-        if (now_s - last_tick_s < ungate_ms * 0.001)
-            return; // the floor
-        g_pumprate.ungated_ticks++;
-    }
-    // **The floor must NOT apply to a FRESH tick** — take 305 measured the
-    // ungated arm ticking SLOWER than the control, 14.0 ms against 12.7.
-    //
-    // The floor exists to stop STALE ticks spamming the servo when X4's drain
-    // spikes (take 295 saw 325 Hz). Fresh ticks need no such bound: they are
-    // already capped by the layer's publish rate, ~85-90 Hz. Applying the
-    // floor to them means that whenever the natural rate is FASTER than the
-    // floor — 12.7 ms against an 11 ms floor in take 305 — the ungated arm
-    // refuses fresh ticks the control would have run, and the knob meant to
-    // raise the iteration rate lowers it instead.
-    //
-    // Stale ticks keep the floor and keep measuring it from the last tick of
-    // ANY kind, so they still only fill genuine gaps and cannot spam.
-    //
-    // What stood here was:
-    //
-    //     else if (ungated && now_s - last_tick_s < ungate_ms * 0.001)
-    //         return;
-    //
-    // reasoned as "the cap is on how often the servo may ACT, not on which
-    // kind of tick it acts from". That reasoning is sound for a servo whose
-    // natural rate exceeds the floor and wrong about which way the knob then
-    // points, which is only visible once measured.
-    last_tick_s = now_s;
-    // **Count what the servo actually DID.** `fresh` counts poses seen, and
-    // with ungating on that is no longer the iteration count — the scorer's
-    // "the servo ITERATES at fresh Hz" line would be false by a factor of two
-    // in exactly the arm being measured.
+    // Once per published pose: nothing new, nothing to write. (The freshness
+    // "ungate" experiment, X4VR_HEADLOOK_UNGATED and its A/B, went with the
+    // mouse-look servo it timed, 2026-12-03.)
+    if (!fresh)
+        return;
     g_pumprate.acted++;
 
-    // Observed BEFORE the step, so the servo acts on this frame's reading.
-    // It used to run after, which cost a frame of lag for no reason.
+    // X4's camera as it stands before this tick's write.
     X4Rotation r{};
-    const bool have_cam = camread_enabled() && x4_camera_rotation(&r);
+    const bool have_cam = x4_camera_rotation(&r);
     // What X4's rows held when it composed that reading: the last write.
     const bool fl_wrote = g_camwrite.have;
     const float fl_wy = g_camwrite.yaw, fl_wp = g_camwrite.pitch;
@@ -6953,7 +6367,7 @@ void headlook_tick() {
     // between a teleport and the HUD's return.
     // Nor in an external view the head turns (X4VR_HEADLOOK_EXTERNAL): there
     // it is X4's orbit times the head.
-    if (have_cam && g_camloop && !g_off_seat.load(std::memory_order_relaxed) &&
+    if (have_cam && !g_off_seat.load(std::memory_order_relaxed) &&
         !g_ext_on.load(std::memory_order_relaxed)) {
         const float obs_y = kRad2Deg * -r.yaw, obs_p = kRad2Deg * r.pitch;
         const float was_y = g_headlook.cmd_yaw_deg;
@@ -6975,97 +6389,16 @@ void headlook_tick() {
         }
     }
 
-    // **Never keep pushing a camera that does not answer -- but know the
-    // difference between "not answering" and "already there".**
-    //
-    // Opening the map made the view accelerate away: GetCameraRotation reports
-    // 0.00,0.00 outside the cockpit, so the servo saw a constant error and
-    // commanded forever into whatever the map DOES steer with. A servo with no
-    // feedback on the thing it is actually moving is an accelerator.
-    //
-    // The first attempt at detecting that was worthless: "commanded something
-    // and the camera did not move" is exactly what a CONVERGED servo looks like
-    // when the head is still. It stood down after 0.66 s of perfect tracking and
-    // then thrashed -- 23 stand-downs and 22 resumes in one run -- so the
-    // cockpit never worked at all. A predicate that cannot separate success from
-    // failure is not a detector.
-    //
-    // What separates them is the RATIO, accumulated over a window: a stall is
-    // having asked for a lot of rotation and received almost none. A converged
-    // servo asks for almost nothing, so it never qualifies however long it runs.
-    static x4vr::StallWatch g_stall;
-    static float last_obs_yaw = 0.0f, last_obs_pitch = 0.0f;
-    const float obs_now_yaw = kRad2Deg * -r.yaw;
-    const float obs_now_pitch = kRad2Deg * r.pitch;
-    const float obs_moved = std::fabs(obs_now_yaw - last_obs_yaw) +
-                            std::fabs(obs_now_pitch - last_obs_pitch);
-    last_obs_yaw = obs_now_yaw;
-    last_obs_pitch = obs_now_pitch;
-
-    // The yaw fade, measured at FULL RATE.
-    //
-    // The headlook lines below are every 30th call, and adjacent ones can
-    // differ by tens of degrees purely because the player moved fast — a
-    // doctored 65 deg cliff sat inside take 209's own 62.68 deg level
-    // baseline, so no statistic over those samples can separate "the fade
-    // failed" from "he turned quickly". Consecutive frames can.
-    //
-    // Bucketed by pitch because the claim is specifically about steep angles:
-    // above 82 deg the weight is under 0.05 and the command must be nearly
-    // frozen, whatever the head does.
-    static float last_cmd_yaw = 0.0f;
-    static bool have_last = false;
-    static float worst_level = 0.0f, worst_fade = 0.0f, worst_deep = 0.0f;
-    const float pre_cmd = g_headlook.cmd_yaw_deg;
-    // The weight RECOVERED from pitch. `{yaw, pitch}` left yaw_weight at its
-    // default 1.0, so the fade — and the hard gate before it — never applied
-    // in a real run; see yaw_weight_of_pitch_deg().
+    // The head's angles. The written yaw is faded near the vertical by
+    // yaw_weight (x4vr_camwrite.hpp, write_target), where atan2's yaw is noise.
+    // (The servo's step, its stall watch and the fade instrument that measured
+    // its command went with the mouse-look path, 2026-12-03: in write mode
+    // that command never moved, and the fade line read 0.000 in every take.)
     x4vr::HeadAngles ha;
     ha.yaw_deg = yaw;
     ha.pitch_deg = pitch;
     ha.yaw_weight = x4vr::yaw_weight_of_pitch_deg(pitch);
     ha.yaw_reliable = ha.yaw_weight > 0.0f;
-    // **The real interval between ticks, for the rate fix.** Measured here
-    // rather than assumed, because the whole point is that it wanders: take 294
-    // read p10 9.0 ms against p90 40.0. Clamped so a pause — alt-tab, a load —
-    // cannot present a multi-second dt as one enormous gain.
-    static double last_step_s = 0.0;
-    const double now_step_s = mono_seconds();
-    const float step_dt =
-        last_step_s > 0.0
-            ? (float)std::min(0.200, std::max(0.001, now_step_s - last_step_s))
-            : 0.0f;
-    last_step_s = now_step_s;
-    // Write mode has no servo: the angle is written, not chased, so nothing
-    // here may push a mouse delta. `d` stays zero and every count below that
-    // derives from it reads "asked for nothing", which is the truth.
-    const bool write_mode = headlook_write_enabled();
-    x4vr::Delta d{};
-    if (!write_mode)
-        d = x4vr::head_look_step(g_headlook, ha, step_dt);
-
-    if (have_last) {
-        float step = std::fabs(g_headlook.cmd_yaw_deg - pre_cmd);
-        if (step < 180.0f) {                       // not the +-180 wrap itself
-            const float ap = std::fabs(pitch);
-            float &slot = ap >= 82.0f ? worst_deep
-                                      : (ap >= 65.0f ? worst_fade : worst_level);
-            if (step > slot)
-                slot = step;
-        }
-    }
-    last_cmd_yaw = g_headlook.cmd_yaw_deg;
-    have_last = true;
-    (void)last_cmd_yaw;
-    {
-        static uint64_t fn = 0;
-        if ((fn++ % 900) == 0)
-            X4VR_LOG("fade: worst single-frame yaw command step — level "
-                     "%.3f deg, fade band (65-82) %.3f, deep (>=82) %.3f. The "
-                     "deep figure is the one the cliff broke: above 82 the "
-                     "weight is under 0.05 and the command must barely move",
-                     worst_level, worst_fade, worst_deep);
-    }
 
     // Reported whether or not anything is sent yet, because this line is how
     // the calibration run recovers the gain: a known command against the angle
@@ -7111,35 +6444,18 @@ void headlook_tick() {
     // Paused (the ESC menu) is still the cockpit's camera: X4 draws that menu
     // through it exactly as it draws the map (take 329).
     const bool cockpit_camera = cockpit || view == X4View::Paused;
-    const bool armed_now = g_relative_mouse.load(std::memory_order_relaxed);
 
     // IsHUDActive dereferences its global with no null check, so it must not be
-    // called before X4 has built that object (see x4_hud_active). Relative
-    // mouse mode proves the object exists -- but the moment we most need the
-    // answer is exactly when we are NOT in relative mouse mode and are deciding
-    // whether to press the key again, and that is the hole take 147 fell
-    // through.
-    //
-    // So latch it rather than requiring it to be true right now. X4 calls
-    // IsHUDActive itself while the HUD is inactive -- every path in its
-    // disassembly, the false ones included, dereferences the same pointer -- so
-    // the object is not torn down when the HUD goes away. Once seen alive it
-    // stays alive, and the query is safe from then on whatever the mouse mode.
-    static bool hud_object_exists = false;
-    if (armed_now)
-        hud_object_exists = true;
-    // Write mode never enters relative mouse mode, so that latch never sets
-    // and the map would go unseen. It asks only when the NULL guard decoded:
-    // then a not-yet-built HUD reads as "down" and nothing is written before
-    // the cockpit exists.
-    const bool hud = write_mode
-                         ? (x4_hud_slot() ? x4_hud_active() : true)
-                         : (hud_object_exists ? x4_hud_active() : true);
+    // called before X4 has built that object (see x4_hud_active). It is asked
+    // only when the NULL guard decoded: then a not-yet-built HUD reads as
+    // "down" and nothing is written before the cockpit exists. (The mouse-look
+    // path latched it on relative mouse mode instead, take 147.)
+    const bool hud = x4_hud_slot() ? x4_hud_active() : true;
 
     // What every site below actually means by "the cockpit".
     const bool may_steer = cockpit && hud;
 
-    // **In the pilot seat** -- write mode only. Take 334: out of the seat
+    // **In the pilot seat.** Take 334: out of the seat
     // X4's camera stays in mode 0 with the same attached object, so the
     // write armed on foot -- and reached nothing. GetCameraRotation ignored
     // it there (r 0.00 against the head over 29 windows) and Patola saw the
@@ -7153,9 +6469,9 @@ void headlook_tick() {
     // X4VR_HEADLOOK_FOOT: with 0x1929f70 patched, off the seat X4 composes
     // the camera's own rotation after the player's, so the write acts there
     // too (`write_here`) -- B, the head looking while the body walks.
-    const bool seated = !write_mode || x4_seated();
+    const bool seated = x4_seated();
     const bool write_here = seated || g_footpatch.patched;
-    const bool on_foot = write_mode && !seated && g_footpatch.patched;
+    const bool on_foot = !seated && g_footpatch.patched;
     static bool was_seated = false, ever_seated = false;
     if (seated != was_seated) {
         was_seated = seated;
@@ -7194,73 +6510,13 @@ void headlook_tick() {
                  hud ? "steering" : "idle, mouse handed back");
     }
 
-    // **Level, not edge.** Pressing a free-look key when we know free-look is
-    // not what is on screen was never right, and releasing it once was not
-    // enough: an edge-triggered release cannot correct a re-entry it did not
-    // observe, and take 147 re-entered on the very next re-assert with
-    // `was_hud` already false, so the edge never came again. Hold the key while
-    // we may steer, and keep letting go for as long as we may not.
-    static uint64_t poses = 0;
-    const bool cycle = (poses++ % 32) == 0;
-    if (may_steer && cycle && !write_mode) {
-        if (!armed_now)
-            send_key(headlook_scancode(), false);
-        send_key_down(headlook_scancode());
-        g_camwrite.mouselook_downs++;
-    } else if (!may_steer && armed_now && cycle) {
-        send_key(headlook_scancode(), false); // hand the mouse back, and again
-    }
-    // Only while X4 is actually in mouselook. Take 126 ran the immersive
-    // treatment over load screens and menus too, where it does not belong:
-    // there is no camera to follow, so the flat panel tilts with the head and
-    // Patola asked for the quad back. Worse, mouse deltas sent outside
-    // mouselook are cursor movement -- we would be dragging the pointer around
-    // a menu we cannot see.
-    //
-    // g_relative_mouse is the signal, and it costs nothing: X4 turns relative
-    // mode on for mouselook and off for anything with a pointer, and the cursor
-    // shim has tracked it since #19.
-    // Degrees we actually asked X4 for this frame, against what it did.
-    const float gpc = g_headlook.gain_pitch_deg_per_count > 0.0f
-                          ? g_headlook.gain_pitch_deg_per_count
-                          : g_headlook.gain_deg_per_count;
-    const float commanded_deg =
-        std::fabs((float)d.dx * g_headlook.gain_deg_per_count) +
-        std::fabs((float)d.dy * gpc);
-    const int stall_event =
-        x4vr::stall_watch_step(g_stall, commanded_deg, obs_moved);
-    // **Reported, never acted on.** This watch has now broken head tracking in
-    // three consecutive runs and has never once done its job, so it is out of
-    // the control path.
-    //
-    // The last failure is the one that settles it. Before free-look engages --
-    // during loading, and for the first moments in the cockpit -- our commands
-    // legitimately do nothing, because there is no free-look yet to move
-    // anything. The watch reads that as a dead camera and releases the key, so
-    // free-look can NEVER engage: take 141 stood down 32 times and X4 read
-    // exactly 0.0000 for the whole session. A guard that prevents the thing it
-    // guards from starting is worse than the hazard it was added for.
-    //
-    // The hazard was real -- the map accelerated away -- but x4_view()
-    // asks X4 directly, which is the right shape of answer. If that turns out
-    // not to cover the map, the fix is to find the query that does, not to
-    // re-arm an inference that has failed in three different ways.
-    //
-    // Take 146 tested that. It did not cover the map, the map accelerated away
-    // again, and the fix was the one written above rather than this watch:
-    // IsHUDActive, declared in X4's cdefs. The prediction stands as it was.
-    if (stall_event == 1)
-        X4VR_LOG("headlook: NOTE commanded with little camera response — "
-                 "reported only, not acted on");
-
     // **Write mode: the head's angle into X4's free-look matrix.** Steering
     // means "X4's camera is ours this tick", which in write mode is the write
     // being allowed -- not relative mouse mode, which never comes. A single
     // failed write (EFAULT mid-teardown) does not drop it: the camera is
     // still ours, and dropping it would publish an identity pose.
     bool write_ready = false;
-    if (write_mode)
-        headlook_speed_tick(x4_player_camera());
+    headlook_speed_tick(x4_player_camera());
     // **Held while X4's right-click menu is open** (take 363, Patola: "my gaze
     // leads the cursor ... I can hover by moving my head"). X4's pointer is a
     // screen position and the menu stays put, so turning the camera with the
@@ -7270,7 +6526,7 @@ void headlook_tick() {
     const bool hold_menu = g_interact_open.load(std::memory_order_relaxed);
     {
         static bool was_hold = false;
-        if (write_mode && hold_menu != was_hold) {
+        if (hold_menu != was_hold) {
             was_hold = hold_menu;
             X4VR_LOG("headlook: %s", hold_menu
                      ? "HELD — X4's right-click menu is open: X4's camera "
@@ -7280,7 +6536,7 @@ void headlook_tick() {
                        "turns X4's camera again");
         }
     }
-    if (write_mode && may_steer && write_here) {
+    if (may_steer && write_here) {
         const uintptr_t cam = x4_player_camera();
         write_ready = camwrite_ready(cam, g_headlook.pitch_limit_deg,
                                      g_headlook.yaw_limit_deg);
@@ -7309,7 +6565,7 @@ void headlook_tick() {
     // before (x4vr_extview.hpp).
     float ext_yaw = 0.f, ext_pitch = 0.f;
     const bool ext_declared =
-        write_mode && extview_tick(view == X4View::External, hud, yaw, pitch,
+        extview_tick(view == X4View::External, hud, yaw, pitch,
                                    ha.yaw_weight, &ext_yaw, &ext_pitch);
     if (ext_declared) {
         g_headlook.cmd_yaw_deg = ext_yaw;
@@ -7333,7 +6589,7 @@ void headlook_tick() {
             cine_cam >= 0
                 ? cine_cam == 1
                 : seated && g_menus_only_toplevel.load(std::memory_order_relaxed);
-        const bool cond = write_mode && !hud && view != X4View::Paused &&
+        const bool cond = !hud && view != X4View::Paused &&
                           scene_says && x4_conversation() != 1;
         static double since = -1.0;
         const double now_s = mono_seconds();
@@ -7359,8 +6615,7 @@ void headlook_tick() {
             sh->cinematic_ui.store(cinematic ? 1u : 0u,
                                    std::memory_order_relaxed);
     }
-    // **X4VR_HEADLOOK_MENU_CENTRE: the spring-back X4VR_HEADLOOK_WRITE took
-    // away.** With the HUD down in the cockpit the head drives nothing, and
+    // **Menu centring: the spring-back the camera write took away.** With the HUD down in the cockpit the head drives nothing, and
     // X4 would have recentred its look-around here by itself (take 311);
     // anglespeed 0 stops that, so the camera stayed at the head's angle and
     // X4's menus were drawn -- and hit-tested -- through it (take 328B). The
@@ -7385,7 +6640,7 @@ void headlook_tick() {
     }
     if (hud || !cockpit_camera)
         centred_period = false;
-    if (write_mode && cockpit_camera && !hud && write_here && headlook_menu_centre()) {
+    if (cockpit_camera && !hud && write_here) {
         const uintptr_t cam = x4_player_camera();
         if (camwrite_ready(cam, g_headlook.pitch_limit_deg,
                            g_headlook.yaw_limit_deg)) {
@@ -7400,8 +6655,8 @@ void headlook_tick() {
                     X4VR_LOG("headlook: HUD down %s%s — X4's "
                              "camera CENTRED from yaw %.2f pitch %.2f to 0,0, "
                              "so X4's menus fill the window the pointer is "
-                             "confined to (X4VR_HEADLOOK_MENU_CENTRE=0 leaves "
-                             "it where the head was, take 328B)",
+                             "confined to (take 328B left it where the head "
+                             "was)",
                              seated ? "in the cockpit" : "off the pilot seat",
                              cockpit ? "" : " (PAUSED)", was_yaw, was_pitch);
                     centred_canvas = true;
@@ -7433,20 +6688,17 @@ void headlook_tick() {
                 ? 1u
                 : 0u,
             std::memory_order_relaxed);
-    if (write_mode)
-        camwrite_report(false);
+    camwrite_report(false);
 
     // may_steer, not a second spelling of it. This site having its own copy of
     // the test is what take 147 cost.
-    const bool steering =
-        write_mode ? write_ready : (armed_now && may_steer);
+    const bool steering = write_ready;
     g_headlook_steering.store(steering, std::memory_order_relaxed);
     // On foot only while the write is actually ours this tick: that is when
     // the mouse's pitch is zeroed and the layer declares the head part.
     const bool foot_now = on_foot && steering;
-    if (write_mode)
-        footlevel_tick(foot_now, hold_menu, have_cam, r, fl_wrote, fl_wy, fl_wp);
-    if (write_mode && steering && cockpit && !on_foot && !ext_declared)
+    footlevel_tick(foot_now, hold_menu, have_cam, r, fl_wrote, fl_wy, fl_wp);
+    if (steering && cockpit && !on_foot && !ext_declared)
         g_camwrite.seated_ticks++;
     g_on_foot.store(foot_now, std::memory_order_relaxed);
     g_off_seat.store(on_foot, std::memory_order_relaxed);
@@ -7454,110 +6706,6 @@ void headlook_tick() {
         sh->on_foot.store(foot_now ? 1u : 0u, std::memory_order_relaxed);
     g_in_cockpit.store(cockpit, std::memory_order_relaxed);
     g_view_known.store(true, std::memory_order_relaxed);
-
-    // **Task #73: open-loop plant identification REPLACES the servo.**
-    //
-    // Everything take 212 established about X4's camera was inferred through a
-    // closed loop, which chooses its command from the very error it is trying
-    // to measure. Two explanations built that way died in one session. This
-    // drives the plant with a fixed, known sequence instead and simply watches.
-    //
-    // The head is not in the loop: the player can move however they like and
-    // not one command changes.
-    //
-    // **Sited after `steering`, and gated on it.** The sequence must not
-    // advance on a tick whose command is discarded -- during a load, in the
-    // menu, or in external view the delta never reaches X4, and an element
-    // whose SUSTAIN ran while nothing was being sent would read as "the camera
-    // delivered nothing", which is a conclusion this run is specifically meant
-    // to be able to draw honestly. An earlier revision stepped it above, where
-    // `steering` is not yet known.
-    if (plantid_enabled()) {
-        static x4vr::PlantId pid;
-        static bool said = false, waited = false;
-        if (!said) {
-            said = true;
-            X4VR_LOG("plantid: open-loop sequence armed — %d sizes x 2 "
-                     "directions x %d pass(es) = %d measured ticks (~%.0f s at "
-                     "24 Hz, plus reset). The servo is OFF and the head drives "
-                     "NOTHING for the whole run.",
-                     x4vr::PlantId::kNumSizes, pid.passes,
-                     x4vr::plant_id_total_steps(pid),
-                     x4vr::plant_id_total_steps(pid) / 24.0);
-        }
-        if (!steering) {
-            if (!waited) {
-                waited = true;
-                X4VR_LOG("plantid: holding — not steering yet (cockpit + HUD "
-                         "up + relative mouse). The sequence does not advance "
-                         "until a command can actually reach X4.");
-            }
-            d.dx = d.dy = 0;
-        } else {
-            waited = false;
-            const float cam_now = kRad2Deg * -r.yaw;
-            const x4vr::PlantStep ps =
-                x4vr::plant_id_step(pid, cam_now, have_cam, 0.115f);
-            d.dx = ps.dx;
-            d.dy = 0;
-            d.clamped = false;
-            // **Logged only on the ticks where the sequence ADVANCED**, which is
-            // once per camera update. The readback is the camera BEFORE this
-            // tick's command -- the same pairing lagsample uses, so the two
-            // instruments can be read against each other.
-            //
-            // It used to log every tick, and that is take 289's defect: with 5.7
-            // ticks per update the scorer's lag profile was indexed by tick, so
-            // one camera update smeared across six lines and the impulse
-            // response came back "wider" purely because the tick rate had
-            // tripled. One line per observation puts the measurement in the
-            // readback's own time base at any tick rate.
-            static bool said_ratio = false;
-            if (ps.stepped && !said_ratio &&
-                pid.phase != x4vr::PlantPhase::Calibrate) {
-                said_ratio = true;
-                X4VR_LOG("plantid: calibrated %.2f servo ticks per camera "
-                         "update (%d change(s) in %d ticks). Phases are counted "
-                         "in UPDATES from here, so this run is the same "
-                         "experiment as one at any other tick rate.",
-                         pid.ticks_per_update, pid.cal_changes, pid.cal_cmp);
-            }
-            if (ps.stepped)
-                X4VR_LOG("plantid: pass=%d elem=%d size=%+d phase=%s k=%d dx=%+d "
-                         "cam=%.4f meas=%d camok=%d%s",
-                         pid.pass, pid.element, pid.size_counts(),
-                         x4vr::plant_phase_name(ps.acted), pid.k, ps.dx, cam_now,
-                         ps.measuring ? 1 : 0, have_cam ? 1 : 0,
-                         pid.finished ? " FINISHED" : "");
-            if (pid.finished && !g_plantid_done.exchange(true))
-                X4VR_LOG("plantid: sequence COMPLETE — every element ran. The "
-                         "run can be ended now; nothing after this line is "
-                         "part of the measurement.");
-        }
-    }
-
-    // **Task #75: the dither, added AFTER the servo has stepped.** The estimate
-    // never contains it, so it is a disturbance rather than a command: the servo
-    // sees it only as camera motion it did not ask for and regulates it away.
-    //
-    // Gated on `steering`, and that is load-bearing rather than tidy. A delta
-    // sent while not steering never reaches X4, so recording it as plant input
-    // would put a term in the correlation that the plant never received and the
-    // recovered response would be wrong by however long the gap lasted.
-    if (dither_counts() > 0 && steering) {
-        const int dv = dither_next(dither_counts());
-        d.dx += dv;
-        // `r` was read at the TOP of this tick, before anything was sent, so
-        // `cam` is the state the logged command acted on. The scorer differences
-        // consecutive lines to get the motion, which is why every tick has to be
-        // logged and none may be skipped.
-        if (have_cam)
-            X4VR_LOG("dither: v=%+d dx=%+d cam=%.4f", dv, d.dx,
-                     kRad2Deg * -r.yaw);
-    }
-
-    if (steering && !write_mode)
-        send_mouse_delta(d.dx, d.dy);
 
     // Tell the layer where X4 is now looking, so the frame is submitted with
     // the pose it was rendered from rather than with identity. Cleared when not
@@ -7635,7 +6783,7 @@ void headlook_tick() {
                      "| head %.2f,%.2f%s",
                      kRad2Deg * -r.yaw, kRad2Deg * r.pitch, r.yaw, r.pitch,
                      g_headlook.cmd_yaw_deg, g_headlook.cmd_pitch_deg, yaw,
-                     pitch, g_camloop ? " CLOSED" : " open-loop");
+                     pitch, " CLOSED");
     }
 
     // **Task #73's measurement, at FULL rate.**
@@ -7654,10 +6802,13 @@ void headlook_tick() {
     //
     // `cam=` is X4's readback as it stood BEFORE this tick's command, which is
     // the pairing the regression needs: error at the moment of observation.
+    // The servo's fields (arm = its lead, kparm/kp, rfarm/rftau, ugarm) print
+    // 0 since the mouse-look path went (2026-12-03): the format is the
+    // scorer's, and old logs still carry their values.
     if (lag_log_enabled()) {
         X4VR_LOG("lagsample: arm=%d view=%s steer=%d cam=%d head=%.3f,%.3f "
                  "x4=%.3f,%.3f kparm=%d kp=%.3f ylim=%.1f rfarm=%d rftau=%.0f ugarm=%d",
-                 lead_armed ? 1 : 0,
+                 0,
                  // "foot": off the seat under X4VR_HEADLOOK_FOOT, where x4=
                  // includes the body -- stamped, never re-derived.
                  !cockpit ? "external"
@@ -7666,11 +6817,7 @@ void headlook_tick() {
                  steering ? 1 : 0, have_cam ? 1 : 0, yaw, pitch,
                  have_cam ? kRad2Deg * -r.yaw : 0.0f,
                  have_cam ? kRad2Deg * r.pitch : 0.0f,
-                 g_kp_arm.load(std::memory_order_relaxed), g_headlook.servo_kp,
-                 g_headlook.yaw_limit_deg,
-         g_ratefix_arm.load(std::memory_order_relaxed),
-         g_headlook.rate_fix_tau_ms,
-         g_ungate_arm.load(std::memory_order_relaxed));
+                 0, 0.0f, g_headlook.yaw_limit_deg, 0, 0.0f, 0);
     }
 
     // **Task #75: do WE send sparsely, or does X4 ignore what we send?**
@@ -7724,8 +6871,7 @@ void headlook_tick() {
     //                above -- counted at a site that cannot see the gate -- and
     //                I fixed one and left its twin in the same block.
     {
-        static uint64_t ticks = 0, sent = 0, steer_ticks = 0, reads = 0,
-                        cam_moved = 0, clamps = 0;
+        static uint64_t ticks = 0, steer_ticks = 0, reads = 0, cam_moved = 0;
         static float last_cam = 0.0f;
         static bool have_last = false;
         static double t0 = 0.0;
@@ -7738,10 +6884,6 @@ void headlook_tick() {
         // cannot be read as "we had nothing to send".
         if (steering)
             steer_ticks++;
-        if (steering && (d.dx != 0 || d.dy != 0))
-            sent++;
-        if (d.clamped)
-            clamps++;
         if (have_cam) {
             const float c = kRad2Deg * -r.yaw;
             // For camprobe to compare against. Whichever thread the tick is on,
@@ -7764,112 +6906,27 @@ void headlook_tick() {
         }
         const double dt = now - t0;
         if (dt >= 2.0) {
+            // "delta sent" and "clamped" were the mouse servo's; they read 0
+            // since it went (2026-12-03) and stay for the scorer's pattern.
             X4VR_LOG("inputrate: %llu ticks in %.2f s = %.1f Hz | steering on "
-                     "%.1f%% of ticks, delta sent on %.1f%% of STEERING ticks "
-                     "(=%.1f Hz) | camera read on %.1f%% of ticks, moved "
-                     "on %.1f%% of READS (=%.1f Hz) | clamped %.1f%% | deadzone "
-                     "%.2f deg, %.3f deg per count, kp %.2f -> a count needs "
-                     "%.3f deg of error",
+                     "%.1f%% of ticks, delta sent on 0.0%% of STEERING ticks "
+                     "(=0.0 Hz) | camera read on %.1f%% of ticks, moved "
+                     "on %.1f%% of READS (=%.1f Hz) | clamped 0.0%%",
                      (unsigned long long)ticks, dt, ticks / dt,
                      100.0 * (double)steer_ticks / (double)ticks,
-                     steer_ticks ? 100.0 * (double)sent / (double)steer_ticks
-                                 : 0.0,
-                     sent / dt, 100.0 * (double)reads / (double)ticks,
+                     100.0 * (double)reads / (double)ticks,
                      reads ? 100.0 * (double)cam_moved / (double)reads : 0.0,
-                     cam_moved / dt, 100.0 * (double)clamps / (double)ticks,
-                     g_headlook.dead_zone_deg, g_headlook.gain_deg_per_count,
-                     g_headlook.servo_kp,
-                     0.5f * g_headlook.gain_deg_per_count /
-                         (g_headlook.servo_kp > 0.0f ? g_headlook.servo_kp
-                                                     : 1.0f));
-            ticks = sent = steer_ticks = reads = cam_moved = clamps = 0;
+                     cam_moved / dt);
+            ticks = steer_ticks = reads = cam_moved = 0;
             t0 = now;
         }
     }
 
-    if ((n++ % 30) == 0 || d.clamped)
-        X4VR_LOG("headlook: head %.2f,%.2f -> cmd %.2f,%.2f delta %d,%d%s",
-                 yaw, pitch, g_headlook.cmd_yaw_deg, g_headlook.cmd_pitch_deg,
-                 d.dx, d.dy, d.clamped ? " CLAMPED" : "");
+    if ((n++ % 30) == 0)
+        X4VR_LOG("headlook: head %.2f,%.2f -> cmd %.2f,%.2f", yaw, pitch,
+                 g_headlook.cmd_yaw_deg, g_headlook.cmd_pitch_deg);
 }
 
-// The tick's own cadence. Started lazily from the drain hook, so it cannot exist
-// before X4 is up and SDL is running, and never exists in a non-game process.
-static void tick_driver_start() {
-    if (!tick_hz() || !this_is_the_game())
-        return;
-    static std::once_flag once;
-    std::call_once(once, [] {
-        const int hz = tick_hz();
-        X4VR_LOG("headlook: tick driver is OURS at %d Hz — X4's event drain no "
-                 "longer calls the tick. Take 284 measured the drain delivering "
-                 "46.5 ticks/s against 89.9 poses published (0.79 of "
-                 "min(pump,published)); this run asks whether a cadence of our "
-                 "own reaches the publish rate. Watch `pumprate` for fresh, and "
-                 "`inputrate` for whether X4 still acts on ~0.7-1.0 per tick.",
-                 hz);
-        std::thread([hz] {
-            struct timespec next;
-            clock_gettime(CLOCK_MONOTONIC, &next);
-            const long period_ns = 1000000000L / (hz > 0 ? hz : 1);
-            uint64_t late = 0, ticks = 0, resync = 0;
-            double t_log = mono_seconds();
-            for (;;) {
-                next.tv_nsec += period_ns;
-                while (next.tv_nsec >= 1000000000L) {
-                    next.tv_nsec -= 1000000000L;
-                    next.tv_sec++;
-                }
-                // **Never spin to catch up.** With absolute deadlines, a tick
-                // that overruns its period leaves `next` in the past, and
-                // clock_nanosleep then returns immediately -- so a slow patch
-                // would turn this into a busy loop pushing SDL events as fast as
-                // it can, which is precisely take 119's drain livelock. If the
-                // deadline is more than two periods stale, give up the missed
-                // ticks and re-phase to now. Dropping ticks is the benign
-                // failure; bursting is not.
-                {
-                    struct timespec now_ts;
-                    clock_gettime(CLOCK_MONOTONIC, &now_ts);
-                    const double behind =
-                        (double)(now_ts.tv_sec - next.tv_sec) +
-                        (double)(now_ts.tv_nsec - next.tv_nsec) * 1e-9;
-                    if (behind > 2.0 * (double)period_ns * 1e-9) {
-                        next = now_ts;
-                        resync++;
-                    }
-                }
-                // Absolute deadlines, so a slow tick is absorbed instead of
-                // accumulating into drift. A relative sleep would make the real
-                // cadence (period + work), which is the rate this run is
-                // measuring -- the instrument would set its own answer.
-                clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, nullptr);
-                struct timespec now_ts;
-                clock_gettime(CLOCK_MONOTONIC, &now_ts);
-                const double slip = (now_ts.tv_sec - next.tv_sec) +
-                                    (now_ts.tv_nsec - next.tv_nsec) * 1e-9;
-                if (slip > 0.5 * period_ns * 1e-9)
-                    late++;
-                ticks++;
-                headlook_tick();
-                const double now = mono_seconds();
-                if (now - t_log >= 2.0) {
-                    // The cadence ACHIEVED, beside the one asked for. A driver
-                    // that reported only its setting could not tell a fix from a
-                    // thread that never ran.
-                    X4VR_LOG("tickdrv: asked %d Hz, ran %.1f Hz over %.2f s, "
-                             "%.1f%% of wakeups late by >half a period, %llu "
-                             "re-phase(s) after overrun",
-                             hz, ticks / (now - t_log), now - t_log,
-                             100.0 * (double)late / (double)(ticks ? ticks : 1),
-                             (unsigned long long)resync);
-                    ticks = late = resync = 0;
-                    t_log = now;
-                }
-            }
-        }).detach();
-    });
-}
 
 // **Task #75: is GetCameraRotation safe to call off X4's own thread?**
 //
@@ -8094,11 +7151,7 @@ void pumprate_report() {
             : 0;
     const auto hz = [&](uint64_t c) { return dt > 0.0 ? (double)c / dt : 0.0; };
 
-    char tickdrv[32];
-    if (tick_hz())
-        snprintf(tickdrv, sizeof(tickdrv), "ours@%dHz", tick_hz());
-    else
-        snprintf(tickdrv, sizeof(tickdrv), "drain");
+    const char *tickdrv = "drain";
 
     X4VR_LOG("pumprate: %.2f s | pump %.1f Hz peep %.1f Hz wait %.1f Hz | "
              "tick entered %.1f Hz, nopose %llu, fresh %.1f Hz, skipped %.1f Hz "
@@ -8190,65 +7243,6 @@ void pumprate_report() {
 // Push one synthetic relative motion. Deliberately silent until a real event
 // has been seen: sending before then would mean inventing the two fields this
 // exists to copy.
-// Hold the free-look key by pushing a key-down and never a key-up. X4 tracks
-// held state from the event stream, so one down latches it; re-sending is
-// harmless (it looks like key repeat) and is what makes the hold self-healing
-// across the save-load desync that ruled out toggle="1".
-//
-// **The `key` field is why take 120 did nothing.** It was left zero, and X4
-// works in *keycodes*, not scancodes -- it imports SDL_GetKeyFromScancode and
-// SDL_GetKeyName, which is the tell. A zero keycode is a lookup for a binding
-// that does not exist, so the event arrived, was well-formed, and meant
-// nothing. Relative mouse mode never turned on in take 120 and, on a second
-// reading, probably never did in 119 either: forty short on/off pairs look like
-// menu activity, not the single 66-second window a real key press produced in
-// take 117.
-//
-// Resolved through SDL rather than hardcoded. SDLK_F13 is 0x40000068 and the
-// rule is plainly SDLK_SCANCODE_MASK | scancode, but X4 imports
-// SDL_GetKeyFromScancode so it is there to be called, it respects the keyboard
-// layout, and a constant here would be a fourth positional assumption to
-// maintain.
-uint32_t keycode_of(int scancode) {
-    static auto from_sc =
-        real<uint32_t (*)(uint32_t, uint16_t, bool)>("SDL_GetKeyFromScancode");
-    if (from_sc) {
-        const uint32_t k = from_sc((uint32_t)scancode, 0, false);
-        if (k)
-            return k;
-    }
-    return 0x40000000u | (uint32_t)scancode; // SDLK_SCANCODE_MASK
-}
-
-void send_key(int scancode, bool down) {
-    if (!g_motion_seen.load(std::memory_order_relaxed))
-        return;
-    unsigned char ev[128] = {};
-    auto *k = (Sdl3KeyEvent *)ev;
-    k->type = down ? SDL_EV_KEY_DOWN : SDL_EV_KEY_UP;
-    k->windowID = g_motion_window.load(std::memory_order_relaxed);
-    k->scancode = (uint32_t)scancode;
-    k->key = keycode_of(scancode);
-    k->down = down;
-    // Our own marker. `reserved` is untouched by SDL and by X4, and take 124
-    // showed the alternatives do not work: scancode is shared with a real press
-    // of the same key, and SDL fills in a zero timestamp on push, so both
-    // discriminators the log has used so far were wrong.
-    k->raw = (uint16_t)g_key_raw.load(std::memory_order_relaxed);
-    push_our_event(ev);
-    static bool said = false;
-    if (!said) {
-        said = true;
-        // SDL_PushEvent returns 1 on success, 0 if an event filter dropped it,
-        // negative on error. Ignoring it is how take 121 could not tell "X4
-        // received our key and did nothing with it" from "SDL never queued it".
-        X4VR_LOG("headlook: pushing scancode %d as keycode 0x%x, window %u, "
-                 "raw %u",
-                 scancode, k->key, k->windowID, (unsigned)k->raw);
-    }
-}
-
-void send_key_down(int scancode) { send_key(scancode, true); }
 
 // The ONE way a synthetic event leaves this file.
 //
@@ -8302,31 +7296,8 @@ void send_mouse_delta(int dx, int dy) {
     push_our_event(ev);
 }
 
-// X4 polls the keyboard every frame; this is where the free-look key is held.
-// The real array is copied rather than written through: SDL owns that memory
-// and other consumers in this process tree read it.
-const bool *SDL_GetKeyboardState(int *numkeys) {
-    static auto real_fn = real<const bool *(*)(int *)>("SDL_GetKeyboardState");
-    int n = 0;
-    const bool *src = real_fn(&n);
-    if (numkeys)
-        *numkeys = n;
-    if (!src || !headlook_key_held())
-        return src;
-    const int sc = headlook_scancode();
-    if (sc < 0 || sc >= n)
-        return src;
-    static bool *copy = nullptr;
-    static int copy_n = 0;
-    if (copy_n != n) {
-        delete[] copy;
-        copy = new bool[n];
-        copy_n = n;
-    }
-    memcpy(copy, src, (size_t)n * sizeof(bool));
-    copy[sc] = true;
-    return copy;
-}
+// (SDL_GetKeyboardState was interposed to hold MOUSELOOK's F13 in the polled
+// state; it went with the mouse-look path, 2026-12-03.)
 
 // #33: the window id, without needing the player to move a mouse.
 //
@@ -8409,7 +7380,6 @@ void SDL_PumpEvents(void) {
         g_pumprate.pump.fetch_add(1, std::memory_order_relaxed);
         // Started here rather than in the constructor: this is the first point
         // at which X4 is provably running its own event loop.
-        tick_driver_start();
         camprobe_start();
         // X4's OWN thread, which is what makes this the control.
         camring_tick_on_x4_thread();
@@ -8417,9 +7387,7 @@ void SDL_PumpEvents(void) {
         // camera since the last tick, not our own write back (take 334's
         // "local follows the head" was exactly that).
         foot_tick();
-        // MOVED, not duplicated — see the two-thread guard in headlook_tick.
-        if (!tick_hz())
-            headlook_tick();
+        headlook_tick();
         panprobe_tick();
         camscan_tick();
         camwatch_tick();
@@ -8487,12 +7455,10 @@ int SDL_PeepEvents(void *events, int numevents, int action, uint32_t minType,
     if (this_is_the_game())
         g_pumprate.peep.fetch_add(1, std::memory_order_relaxed);
     if (this_is_the_game() && !g_pump_seen.load(std::memory_order_relaxed)) {
-        tick_driver_start();
         camprobe_start();
         // X4's OWN thread, which is what makes this the control.
         camring_tick_on_x4_thread();
-        if (!tick_hz())
-            headlook_tick();
+        headlook_tick();
         panprobe_tick();
         pumprate_report();
     }

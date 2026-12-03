@@ -218,7 +218,7 @@ struct Shared {
     // X4VR_CURSOR_FOOT_AB only the canvas arm's openings set it.
     std::atomic<uint32_t> foot_menu{0};
 
-    // 1 while X4VR_HEADLOOK_MENU_CENTRE holds X4's camera at 0,0 for a menu
+    // 1 while menu centring holds X4's camera at 0,0 for a menu
     // shown with the HUD down, and the cursor is to be drawn through the UI
     // canvas. Take 339: off the seat the station teleporters are such menus
     // and X4 calls none of them full-screen, so the cursor stayed raw over

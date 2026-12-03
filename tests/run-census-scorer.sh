@@ -1341,6 +1341,16 @@ plant /tmp/census-dtp-bbad.log "$(dtl 104 52)" "$(dtph 1 B)" "$(dtp 1 B ended 50
 want "declturn phases: B left some -> FAIL" /tmp/census-dtp-bbad.log "FAIL|  - " "phase #1 is B and left 2 race(s) as built"
 absent "declturn phases: a timed A/B from before -> no per-phase rows" /tmp/census-dt-ok.log "declturn   #"
 
+# ------------------------------------------ head-look: the camera write is the only path
+# Since the knob cleanup of 2026-12-03 the run line no longer says
+# X4VR_HEADLOOK_WRITE=1; the injector's armed line is the intent the scorer reads.
+grep -qF 'X4VR_LOG("headlook: armed — the camera write is head-look'"'"'s only path");' injector/x4vr_inject.cpp \
+    && ok "headlook: the planted armed line matches the injector's" \
+    || bad "headlook: the injector's armed line changed — replant below"
+plant /tmp/census-hw-only.log '[  999970.000] inject  headlook: armed — the camera write is head-look'"'"'s only path'
+want "headlook: the armed line asks for the write (no report -> FAIL)" /tmp/census-hw-only.log "FAIL|  - " "head-look's camera write asked, but no write report"
+absent "headlook: neither the line nor the knob -> the write is not asked" "$BASE" "FAIL  head-look's camera write"
+
 # ------------------------------------------ footlevel: on foot the body kept level
 flfmt=1
 for frag in '"footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "' \

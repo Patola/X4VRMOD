@@ -148,6 +148,11 @@ def main(path):
     run = next((ln.split("env: run =", 1)[1].strip()
                 for ln in lines if "env: run =" in ln), None)
     print(f"run  {run or '(not recorded — pre-take-34 build)'}")
+    # Head-look's camera write: asked by X4VR_HEADLOOK_WRITE=1 in the run line
+    # (takes 321 to 506), and the only path since the knob cleanup of
+    # 2026-12-03, which the injector says once. Gate on intent, either way.
+    hw_on = bool(re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or "")) or \
+        "headlook: armed — the camera write is head-look's only path" in text
     # Issue #4: X4 without the injector, though the run asked for it (the
     # layer decides, from X4VR_NO_INJECT). Head-look, the menus' placement
     # and the cursor are all off, and nothing else here would say why: the
@@ -3051,7 +3056,7 @@ def main(path):
                       "against — the dyaw number above stands alone and the "
                       "comparison that decides #75 cannot be made")
 
-    if re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or ""):
+    if hw_on:
         print("inputrate  (write mode: no mouse delta is sent by design — the "
               "servo-rate lines below count ticks of a servo this run did not "
               "use; read `hwrite` instead)")
@@ -3827,7 +3832,7 @@ def main(path):
                   f"there, so in the cockpit X4 never saw the pointer over "
                   f"anything clickable. Changes elsewhere cannot answer the "
                   f"cockpit question and are not evidence for it.")
-        elif (re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or "") and
+        elif (hw_on and
               chg_st > 0):
             # Gate on intent. "Steering" meant MOUSELOOK held until take 321;
             # in write mode it means the head's angle is being WRITTEN and the
@@ -3959,7 +3964,7 @@ def main(path):
     #               x4 against head in the cockpit while steering;
     #   hover    -- does X4 now SET cursors while head-look steers? the cursor
     #               census, which MOUSELOOK held at zero in takes 312-320.
-    hw_asked = bool(re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or ""))
+    hw_asked = hw_on
     hw_rep = re.findall(
         r"headlook write(?: \(final\))?: (\d+) write\(s\), (\d+) failed, "
         r"(\d+) refused tick\(s\) \| last written yaw (-?[\d.]+) pitch "
@@ -3990,12 +3995,12 @@ def main(path):
                 fails.append(f"write mode pressed MOUSELOOK {ml} time(s) — the "
                              f"one thing it exists not to do")
             if hw_asked and not hw_armed:
-                fails.append("X4VR_HEADLOOK_WRITE=1 never ARMED — every tick "
+                fails.append("head-look's camera write never ARMED — every tick "
                              "was refused; the hwrite lines say why")
             elif hw_asked and int(w_) == 0:
-                fails.append("X4VR_HEADLOOK_WRITE=1 armed but wrote nothing")
+                fails.append("head-look's camera write armed but wrote nothing")
         elif hw_asked:
-            fails.append("X4VR_HEADLOOK_WRITE=1 asked, but no write report — "
+            fails.append("head-look's camera write asked, but no write report — "
                          "the mode never ran (head-look off, or no pose)")
         # The G-force sway, read off the controller live (since take 322).
         # Judged against intent: with the sway removal served (x4vrmod, or
@@ -4037,7 +4042,7 @@ def main(path):
                       f"0 in mode 0 ({to_0} time(s)), given back in other "
                       f"modes ({to_x4} time(s))")
             elif not re.search(r"x4vrmod_headlook (already enabled|ENABLED)", text):
-                fails.append("X4VR_HEADLOOK_WRITE=1 but the injector's "
+                fails.append("head-look's camera write, but the injector's "
                              "per-mode speed (headlook speed) never held X4's "
                              "follower (nor, in a log until v0.9.8, "
                              "x4vrmod_headlook), so writes "
@@ -6141,8 +6146,7 @@ def main(path):
         r"\[\s*([\d.]+)\]\s+inject\s+headlook: HELD — X4's right-click", text)]
     tk = re.search(r"\bX4VR_TAKE=(\d+)\b", run or "")
     rc_built = tk is not None and int(tk.group(1)) >= 364
-    if rc_open and rc_built and re.search(r"\bX4VR_HEADLOOK_WRITE=1\b",
-                                          run or ""):
+    if rc_open and rc_built and hw_on:
         unheld = [t for t in rc_open
                   if not any(t - 0.1 <= h <= t + 0.5 for h in rc_held)]
         print(f"rclick-hold  {len(rc_open)} right-click menu opening(s), "
@@ -6432,7 +6436,7 @@ def main(path):
                             text)
     # Intent: write mode, not switched off, and a build that HAS the centring
     # (its write report carries the field) -- 328B asked for neither.
-    mc_asked = bool(re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or "")) and \
+    mc_asked = hw_on and \
         not re.search(r"\bX4VR_HEADLOOK_MENU_CENTRE=0\b", run or "") and \
         "| menu centring " in text
     if mc_hud and mc_cam and mc_armed:
@@ -6765,7 +6769,7 @@ def main(path):
               + ", ".join(f"from {x},{y}" for _t, x, y in lr[:6])
               + (f" ({float(lr[0][0]) - float(lr_arm.group(1)):+.1f} s from "
                  f"head-look ARMED)" if lr_arm else ""))
-    elif lr_arm and re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or "") and \
+    elif lr_arm and hw_on and \
             int((re.search(r"X4VR_TAKE=(\d+)", run or "") or
                  re.match(r"(0)", "0")).group(1)) >= 369:
         # Only a run that gave it the chance. The injector recentres once X4's
@@ -7548,7 +7552,7 @@ def main(path):
             # Take 334 sampled AFTER head-look's write in the same pump, so
             # under X4VR_HEADLOOK_WRITE its local column is our own write.
             own_write = (not ft_before and
-                         bool(re.search(r"\bX4VR_HEADLOOK_WRITE=1", run or "")))
+                         hw_on)
             if own_write:
                 print("foot      NOTE sampled AFTER head-look's write (a "
                       "take-334 census): the local column is our own write "
@@ -7688,7 +7692,7 @@ def main(path):
             print(f"foot    seat: the write stood down {downs} time(s) off the "
                   f"seat, continued on foot {conts} time(s), resumed {ups} "
                   f"time(s)")
-        hw = re.search(r"\bX4VR_HEADLOOK_WRITE=1", run or "")
+        hw = hw_on
         if off_seat and ft_before and hw and fp_ok and not conts:
             fails.append("foot: patched and off the pilot seat, but head-look "
                          "never said it continues on foot")
@@ -8337,7 +8341,7 @@ def main(path):
     # The pair (how delivery fades across the staircase, how much the coast
     # retains) separates all three.
     #
-    # **tests/run-plantid-scorer.sh checks that THIS code does**, by emitting the
+    # **tests/run-plantid-scorer.sh (gone with the servo, 2026-12-03) checks that THIS code does**, by emitting the
     # injector's exact log format from an integrator, a smoother and a per-step
     # cap and requiring the three verdicts below to come out right. This comment
     # used to credit tests/plantid.cpp, which checks its own statistics on its own
@@ -8501,7 +8505,7 @@ def main(path):
         # Take 288 is that plant, and this code called it SMOOTHED / MOMENTUM.
         # It was validated against Integrator, Smoother and Capped, not one of
         # which had a delay; a control set that excludes the answer cannot catch
-        # a wrong answer. tests/run-plantid-scorer.sh now carries a delayed
+        # a wrong answer. tests/run-plantid-scorer.sh (gone with the servo, 2026-12-03) now carries a delayed
         # integrator and a delayed smoother as well.
         #
         # **What actually separates them is the SHAPE of the impulse response**,
@@ -8533,7 +8537,7 @@ def main(path):
         # delivery column spanning more than 25 points — which is precisely the
         # signature of a PER-STEP CAP, so it called two of the three plants it
         # exists to name "unmeasurable". A gate that rejects the answer is worse
-        # than no gate. Caught by tests/run-plantid-scorer.sh, which is the only
+        # than no gate. Caught by tests/run-plantid-scorer.sh (gone with the servo, 2026-12-03), which is the only
         # reason it is not in this file.
         #
         # What is left is one genuine impossibility plus the direct measurement
@@ -8662,7 +8666,7 @@ def main(path):
     # instead, which turned a planted 5.00 into 11.35 the first time.
     #
     # **This is a second implementation of arithmetic that already exists in
-    # C++.** tests/run-dither-scorer.sh drives THIS code against planted bands
+    # C++.** tests/run-dither-scorer.sh (gone with the servo, 2026-12-03) drives THIS code against planted bands
     # emitted by tests/dither_id.cpp, because the C++ one being right says
     # nothing about this one, and this one is what reads the take.
     dth = re.findall(
@@ -9609,7 +9613,7 @@ def main(path):
             # through X4's follower path, which does not clamp; only the
             # servo's own limits bound it. Take 321 printed "DID NOT MOVE ...
             # stopped at 65.00" off a plateau of 26.60 that was G-force sway.
-            if re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or ""):
+            if hw_on:
                 print("clamp   write mode: the written angle bypasses X4's "
                       "look clamp (the follower path does not clamp), so "
                       "nothing here measures X4's stop; the servo's limits "

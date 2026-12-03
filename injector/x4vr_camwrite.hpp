@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH x4vrmod-linking-exception
 //
-// X4VR_HEADLOOK_WRITE=1 -- head-look WITHOUT MOUSELOOK. The first thing in this
+// Head-look's camera write -- WITHOUT MOUSELOOK (the only path since 2026-12-03). The first thing in this
 // project that WRITES X4's state; everything before it read.
 //
 // Head-look turned X4's camera by holding X4's MOUSELOOK key and pushing mouse

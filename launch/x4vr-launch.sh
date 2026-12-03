@@ -560,15 +560,13 @@ if [[ "${X4VR_EXTENSIONS:-0}" == 1 ]]; then
              "head-look will still stop at 65 deg" >&2
     fi
 fi
-# X4VR_HEADLOOK_WRITE=1 (head-look without MOUSELOOK) needs the extension in
-# force -- the injector refuses to write unless X4 reads the 180/75 limits --
-# and head-look itself on. Said here, before a take is spent.
-if [[ "${X4VR_HEADLOOK_WRITE:-0}" == 1 ]]; then
-    [[ "${X4VR_EXTENSIONS:-0}" == 1 ]] || echo "x4vr-launch: WARNING" \
-        "X4VR_HEADLOOK_WRITE=1 without X4VR_EXTENSIONS=1 — x4vrmod (the" \
-        "180/75 limits) will not be enabled and every write will be REFUSED" >&2
-    [[ "${X4VR_HEADLOOK:-0}" == 1 ]] || echo "x4vr-launch: WARNING" \
-        "X4VR_HEADLOOK_WRITE=1 without X4VR_HEADLOOK=1 — nothing will run" >&2
+# Head-look writes X4's camera, which needs the extension in force -- the
+# injector refuses to write unless X4 reads the 180/75 limits. Said here,
+# before a take is spent.
+if [[ "${X4VR_HEADLOOK:-0}" == 1 && "${X4VR_EXTENSIONS:-0}" != 1 ]]; then
+    echo "x4vr-launch: WARNING X4VR_HEADLOOK=1 without X4VR_EXTENSIONS=1 —" \
+        "x4vrmod (the 180/75 limits) will not be enabled and every write" \
+        "will be REFUSED" >&2
 fi
 
 # X4VR_CSM_COVER=<rho> (#70's fix): the injector retargets the four reads of

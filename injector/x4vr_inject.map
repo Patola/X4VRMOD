@@ -17,7 +17,7 @@
     SDL_GetWindowSize; SDL_GetWindowSizeInPixels;
     SDL_PeepEvents; SDL_WaitEvent; SDL_PumpEvents;
     SDL_GetMouseState; SDL_WarpMouseInWindow; SDL_SetWindowRelativeMouseMode;
-    SDL_GetKeyboardState; SDL_SetCursor; SDL_CreateColorCursor;
+    SDL_SetCursor; SDL_CreateColorCursor;
     SDL_GetJoysticks; SDL_OpenJoystick; SDL_OpenGamepad;
     SDL_IsGamepad; SDL_GetJoystickAxis; SDL_AddGamepadMappingsFromFile;
     /* X4's Lua loader */

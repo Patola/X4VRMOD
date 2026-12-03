@@ -236,7 +236,7 @@ def shift_v(a, b, lo, hi):
 
 
 def camera_series(logpath):
-    """X4's own camera yaw over time, from X4VR_CAMREAD's lines."""
+    """X4's own camera yaw over time, from the camread lines."""
     out = []
     # `poselag` carries `x4=<yaw>,<pitch>` — X4's OWN readback, present in
     # every run with X4VR_POSELOG=1. The first version grepped `camread`,
@@ -507,7 +507,7 @@ def main():
                       "pair above to be UNUSABLE, and do not read the dumps "
                       "as evidence about the HUD")
         else:
-            print("log: no camread lines — was X4VR_CAMREAD=1 set?")
+            print("log: no camread lines (before 2026-12-03 they needed X4VR_CAMREAD=1)")
     return 0
 
 

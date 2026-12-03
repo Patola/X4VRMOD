@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH x4vrmod-linking-exception
 //
-// The head-look arithmetic, checked without X4, a headset or a GPU.
+// The head-look arithmetic, checked without X4, a headset or a GPU: the pose
+// decomposition, the yaw weight, the head shift, the UI quad's pose and the
+// read-back plausibility guard. (The mouse-look servo's cases -- drift,
+// windup, oscillation, the stall watch, the dead zone, the signs -- went with
+// it in the knob cleanup of 2026-12-03: head-look is a camera write.)
 //
-// Every failure mode #33 has lives in this file's subject rather than in the
-// wiring around it, and each one below was a real worry before it was a test:
-// rounding residue accumulating into the drift the design exists to avoid,
-// integrator windup past a clamp we cannot see X4 hit, and a recentre event
-// that leaves our estimate pointing somewhere X4 is not.
+//
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -88,485 +89,31 @@ int main() {
 
     // ---- the ceiling singularity
     //
-    // Take 128: looking at the roof made yaw garbage, the estimate followed it,
-    // and it stayed wrong after the head came back level -- the world leaned.
+    // Take 128: looking at the roof made yaw garbage. The written yaw is faded
+    // there by yaw_weight (x4vr_camwrite.hpp, write_target).
     {
         // Straight up: forward is (0, 1, 0), so yaw is undefined.
         float q[4];
         x4vr::quat_of_angles(0.0f, 89.9f, q);
         const x4vr::HeadAngles up = x4vr::head_angles(q[0], q[1], q[2], q[3]);
         check(!up.yaw_reliable, "yaw is flagged unreliable near the ceiling");
-
-        x4vr::HeadLook s;
-        for (int i = 0; i < 100; i++)
-            x4vr::head_look_step(s, {40.0f, 0.0f});
-        const float parked = s.cmd_yaw_deg;
-        check(near(parked, 40.0f, 0.2f), "parked at 40 deg of yaw");
-
-        // Now look up, with a yaw that swings wildly as the tracker noises.
-        for (int i = 0; i < 50; i++) {
-            x4vr::HeadAngles bad{(i % 2) ? 170.0f : -170.0f, 89.9f, false};
-            x4vr::head_look_step(s, bad);
-        }
-        check(near(s.cmd_yaw_deg, parked, 0.05f),
-              "a wildly swinging unreliable yaw does not move the estimate");
-        check(s.cmd_pitch_deg > 0.0f, "but pitch still follows the head up");
-
-        // And a level head is trusted again.
-        const x4vr::Delta d = x4vr::head_look_step(s, {0.0f, 0.0f});
-        check(d.dx != 0, "yaw is commanded again once the head is level");
     }
 
-    // ---- an uncalibrated gain sends nothing, rather than something arbitrary
+    // ---- the yaw weight must be RECOVERABLE FROM PITCH ALONE, because that is
+    // all the injector has: only yaw and pitch cross the shared block. If these
+    // two ever disagree, the write's fade is silently off.
     {
-        x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.0f;
-        x4vr::Delta d = x4vr::head_look_step(s, {30.0f, 0.0f});
-        check(d.dx == 0 && d.dy == 0 && s.cmd_yaw_deg == 0.0f,
-              "gain of zero commands nothing and moves no estimate");
-    }
-
-    // ---- it converges, and to the right place
-    {
-        x4vr::HeadLook s;
-        // 100 steps, not 10: with servo_kp at 0.25 a step closes a quarter of
-        // the error, so settling takes longer by design. The tolerance is the
-        // dead zone -- the servo deliberately stops inside it rather than
-        // hunting on tracker noise -- and asserting tighter than that would be
-        // asserting a bug.
-        for (int i = 0; i < 100; i++)
-            x4vr::head_look_step(s, {20.0f, -10.0f});
-        check(near(s.cmd_yaw_deg, 20.0f, 0.2f) &&
-                  near(s.cmd_pitch_deg, -10.0f, 0.2f),
-              "the estimate converges on the head angle");
-    }
-
-    // ---- THE drift test: rounding residue must not accumulate
-    //
-    // A gain that divides badly into the step, driven back and forth for a
-    // long time, is exactly the case where folding the *wanted* angle into the
-    // estimate instead of the *sent* one would build a slow drift -- the very
-    // failure the open-loop design exists to avoid.
-    {
-        x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.037f;
-        for (int i = 0; i < 20000; i++) {
-            const float head = 25.0f * std::sin(i * 0.05f);
-            x4vr::head_look_step(s, {head, 0.0f});
-        }
-        // Park it and let it settle, then compare against the truth.
-        for (int i = 0; i < 50; i++)
-            x4vr::head_look_step(s, {0.0f, 0.0f});
-        check(std::fabs(s.cmd_yaw_deg) < 0.2f,
-              "20000 reversals leave no accumulated drift");
-        printf("      residual after 20000 reversals: %.4f deg\n", s.cmd_yaw_deg);
-    }
-
-    // ---- THE windup test: the clamp must not be commanded past
-    {
-        x4vr::HeadLook s;
-        // Head goes far past what X4 will give, and stays there a long time.
-        x4vr::Delta d{};
-        for (int i = 0; i < 500; i++)
-            d = x4vr::head_look_step(s, {170.0f, 0.0f});
-        check(d.clamped, "the step reports that the head outran X4");
-        check(near(s.cmd_yaw_deg, s.yaw_limit_deg, 0.2f),
-              "the estimate stops at the clamp instead of winding up");
-        check(s.cmd_yaw_deg <= s.yaw_limit_deg + 1e-3f,
-              "and never goes past it, which is the whole of the windup fix");
-
-        // Now the head comes back to centre. If the estimate had wound up to
-        // 170 deg, this would spend ~113 deg of commands going nowhere and the
-        // view would lag the head by that much the whole way back.
-        // The bound is now set by servo_kp, not by windup: a quarter of the
-        // error per step needs ~20 steps to cover 56 deg. What matters is that
-        // it is a function of Kp and NOT of how far past the clamp the head
-        // went -- 170 deg of excursion must cost no more than 57 does.
-        int steps_to_return = 0;
-        while (std::fabs(s.cmd_yaw_deg) > 0.25f && steps_to_return < 200) {
-            x4vr::head_look_step(s, {0.0f, 0.0f});
-            steps_to_return++;
-        }
-        // Spinning past the back: the head crosses +180 and atan2 reports
-        // -179. Unwrapped that is an error of -358 and the servo drives a full
-        // reverse spin, which is exactly what a player turning their chair
-        // would hit. The short way is 2 deg.
-        {
-            x4vr::HeadLook spin;
-            spin.gain_deg_per_count = 0.115f;
-            spin.yaw_limit_deg = 180.0f;
-            spin.pitch_limit_deg = 70.0f;
-            for (int i = 0; i < 400; i++)
-                x4vr::head_look_step(spin, {179.0f, 0.0f, true});
-            const float before = spin.cmd_yaw_deg;
-            const x4vr::Delta d = x4vr::head_look_step(spin, {-179.0f, 0.0f, true});
-            check(std::fabs(before - 179.0f) < 2.0f,
-                  "spin: servo reaches +179 before the crossing");
-            // The short way is NEGATIVE-going by 2 deg, so a handful of counts.
-            // The long way would be ~358 deg, i.e. a step pinned at max.
-            check(std::abs(d.dx) < 40,
-                  "spin: crossing +-180 takes the short way, not a reverse spin");
-            printf("      crossing 180: cmd %.1f -> step dx=%d\n", before, d.dx);
-        }
-        // The defect take 204 hit: the yaw gate was a cliff, so crossing it
-        // froze the yaw and re-crossing resumed it -- "jumps of rotations".
-        // Sweep pitch through the fade with a constant yaw error and assert
-        // the command never jumps between adjacent samples.
-        {
-            int prev = 0; int worst = 0; bool first = true;
-            for (float pitch = 60.0f; pitch <= 89.0f; pitch += 0.25f) {
-                // forward vector for this pitch, yaw fixed at 30 deg
-                const float p = pitch * 3.14159265f / 180.0f;
-                const float y = 30.0f * 3.14159265f / 180.0f;
-                const float fy = std::sin(p), ch = std::cos(p);
-                const float fx = -ch * std::sin(y), fz = -ch * std::cos(y);
-                // reconstruct HeadAngles the way head_angles() would
-                x4vr::HeadAngles a;
-                a.yaw_deg = std::atan2(-fx, -fz) * 57.2957795130823f;
-                a.pitch_deg = std::asin(fy) * 57.2957795130823f;
-                const float horiz = std::sqrt(fx * fx + fz * fz);
-                float t = (horiz - 0.09f) / (0.342f - 0.09f);
-                t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-                a.yaw_weight = t * t * (3.0f - 2.0f * t);
-                a.yaw_reliable = a.yaw_weight > 0.0f;
-                x4vr::HeadLook s2;
-                s2.gain_deg_per_count = 0.115f;
-                s2.yaw_limit_deg = 180.0f;
-                s2.pitch_limit_deg = 89.0f;
-                const x4vr::Delta d = x4vr::head_look_step(s2, a);
-                if (!first && std::abs(d.dx - prev) > worst)
-                    worst = std::abs(d.dx - prev);
-                prev = d.dx; first = false;
-            }
-            check(worst <= 4,
-                  "pitch sweep through the fade makes no yaw jump");
-            printf("      worst adjacent dx change across 60-89 deg: %d\n",
-                   worst);
-        }
-        // The weight must be RECOVERABLE FROM PITCH ALONE, because that is
-        // all the injector has: only yaw and pitch cross the shared block, and
-        // when the weight lived solely inside head_angles() the injector's
-        // brace-init left it at 1.0 and the guard never applied in a real run.
-        // If these two ever disagree, the injector is silently unguarded again.
-        {
-            float worst = 0.0f;
-            for (float p = 0.0f; p <= 89.0f; p += 0.5f) {
-                const float pr = p * 3.14159265358979f / 180.0f;
-                const float fy = std::sin(pr), ch = std::cos(pr);
-                const float fx = -ch * 0.5f, fz = -ch * 0.8660254f;
-                const x4vr::HeadAngles a = x4vr::head_angles(
-                    /*qx*/ 0, 0, 0, 1);  // unused; build the weight directly
-                (void)a;
-                const float from_vec = x4vr::yaw_weight_of_horiz(
-                    std::sqrt(fx * fx + fz * fz));
-                const float from_pitch = x4vr::yaw_weight_of_pitch_deg(p);
-                worst = std::max(worst, std::fabs(from_vec - from_pitch));
-                (void)fy;
-            }
-            check(worst < 1e-4f,
-                  "yaw weight from pitch matches the forward vector");
-            printf("      worst weight mismatch over 0-89 deg: %.2e\n", worst);
-        }
-        x4vr::HeadLook mild;
-        for (int i = 0; i < 500; i++)
-            x4vr::head_look_step(mild, {65.0f, 0.0f}); // exactly at the clamp (65, not 56.5)
-        int mild_steps = 0;
-        while (std::fabs(mild.cmd_yaw_deg) > 0.25f && mild_steps < 200) {
-            x4vr::head_look_step(mild, {0.0f, 0.0f});
-            mild_steps++;
-        }
-        check(steps_to_return <= mild_steps + 1,
-              "a 170 deg excursion returns no slower than one at the 65 deg clamp");
-        printf("      return from 170 deg: %d steps; from the clamp: %d\n",
-               steps_to_return, mild_steps);
-        printf("      steps to return from a 170 deg excursion: %d\n",
-               steps_to_return);
-    }
-
-    // ---- the servo must not oscillate, which is what take 136 did
-    //
-    // Closed-loop, the estimate is REPLACED by an observation each frame. If the
-    // step applies the whole error, the correction is re-sent before the camera
-    // has finished responding and it rings -- X4 span fast enough that Patola
-    // could not read the screen. This drives it against a plant that only ever
-    // delivers HALF of what is commanded, which is the worst case for a
-    // proportional loop, and requires it to settle rather than diverge.
-    {
-        x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.115f;
-        float actual = -65.0f; // start pinned at the clamp, as take 136 did
         float worst = 0.0f;
-        for (int i = 0; i < 200; i++) {
-            x4vr::head_look_observe(s, actual, 0.0f);
-            const x4vr::Delta d = x4vr::head_look_step(s, {5.0f, 0.0f});
-            const float commanded =
-                s.sign_yaw * (float)d.dx * s.gain_deg_per_count;
-            actual += 0.5f * commanded;            // sluggish plant
-            actual = x4vr::clampf(actual, -65.0f, 65.0f); // X4's own clamp
-            if (i > 100)
-                worst = std::fmax(worst, std::fabs(actual - 5.0f));
+        for (float p = 0.0f; p <= 89.0f; p += 0.5f) {
+            const float pr = p * 3.14159265358979f / 180.0f;
+            const float ch = std::cos(pr);
+            const float fx = -ch * 0.5f, fz = -ch * 0.8660254f;
+            const float from_vec = x4vr::yaw_weight_of_horiz(std::sqrt(fx * fx + fz * fz));
+            const float from_pitch = x4vr::yaw_weight_of_pitch_deg(p);
+            worst = std::max(worst, std::fabs(from_vec - from_pitch));
         }
-        check(worst < 1.0f, "the servo settles on the head instead of ringing");
-        printf("      steady-state error against a half-strength plant: "
-               "%.3f deg\n", worst);
-    }
-
-    // ---- take 285b: a plant that delivers in BURSTS, not every tick
-    //
-    // The half-strength plant above is sluggish but delivers something every
-    // single tick, so it cannot express the failure X4VR_TICK_HZ=90 produced.
-    // X4 consumes queued mouse events in its own event loop, not on our
-    // cadence: during take 285b's episode the camera moved on 24% of ticks
-    // (against 70-86% outside it) and then jumped by EXACT multiples of
-    // max_step -- 3x, 4x and 5x of 11.918 deg -- because three to five
-    // maximum-size commands landed in one frame.
-    //
-    // This plant models exactly that and nothing else: commands accumulate, and
-    // every `burst` ticks the whole accumulation is applied at once. In between,
-    // `head_look_observe` keeps reporting the unchanged angle -- which is what
-    // makes the servo re-command an error it has already answered.
-    //
-    // Written to FAIL first. Under the drain-driven tick, burst == 1 by
-    // construction (the tick was the drain), and that arm must stay clean, or
-    // the harness is not reproducing a regression but a pre-existing fault.
-    // A 2x2, not a single arm. Take 285b ran with X4VR_HEADLOOK_LEAD=1.0, and
-    // the lead reads head MOTION -- so a parked head produces no lead at all and
-    // a one-armed test would have silently measured the wrong servo. Varying
-    // burst and lead independently is the only way to say which one it is, or
-    // whether it takes both.
-    {
-        struct Result { float worst_jump, worst_err, worst_cam; int reversals; };
-        auto run = [](int burst, float lead, float amp = 45.0f) {
-            x4vr::HeadLook s;
-            s.gain_deg_per_count = 0.115f;
-            s.lead_scale = lead;
-            float actual = 0.0f, pending = 0.0f, prev = 0.0f;
-            Result r{0.0f, 0.0f, 0.0f, 0};
-            int last_sign = 0;
-            for (int i = 0; i < 900; i++) {
-                // A head sweeping +-45 deg at 0.5 Hz, sampled at 90 Hz: about
-                // 1.6 deg per tick at the fastest, which is an ordinary look
-                // around and well inside X4's 65 deg clamp. Nothing here asks
-                // for an excursion.
-                const float head =
-                    amp * std::sin(2.0f * 3.14159265f * 0.5f * (float)i / 90.0f);
-                x4vr::head_look_observe(s, actual, 0.0f);
-                const x4vr::Delta d = x4vr::head_look_step(s, {head, 0.0f});
-                pending += s.sign_yaw * (float)d.dx * s.gain_deg_per_count;
-                if ((i % burst) == (burst - 1)) {
-                    actual = x4vr::clampf(actual + pending, -65.0f, 65.0f);
-                    pending = 0.0f;
-                }
-                const float jump = std::fabs(actual - prev);
-                if (i > 90) { // one full sweep to settle
-                    r.worst_jump = std::fmax(r.worst_jump, jump);
-                    r.worst_err = std::fmax(r.worst_err,
-                                            std::fabs(actual - head));
-                    r.worst_cam = std::fmax(r.worst_cam, std::fabs(actual));
-                    const int sgn = actual > prev ? 1 : (actual < prev ? -1 : 0);
-                    if (sgn && last_sign && sgn != last_sign && jump > 20.0f)
-                        r.reversals++;
-                    if (sgn)
-                        last_sign = sgn;
-                }
-                prev = actual;
-            }
-            return r;
-        };
-
-        // The amplitude is the third variable, and it is not a free parameter:
-        // take 285b's own `headlook` lines show the head reaching -70.0..+63.9,
-        // i.e. PAST X4's 65 deg clamp. At +-45 the camera never reaches the
-        // clamp at all, and a sweep that cannot reach it cannot reproduce a
-        // failure whose signature is cmd pinned at +-53.04 = +-(65 - max_step).
-        printf("      burst x lead x amplitude, head sweeping at 0.5 Hz:\n");
-        printf("        %-6s %-6s %-6s %10s %10s %10s %10s\n",
-               "burst", "lead", "amp", "worst_err", "worst_jump", "max|cam|",
-               "revs");
-        Result g[2][2][2];
-        const int bursts[2] = {1, 4};
-        const float leads[2] = {0.0f, 1.0f};
-        const float amps[2] = {45.0f, 70.0f};
-        for (int bi = 0; bi < 2; bi++)
-            for (int li = 0; li < 2; li++)
-                for (int ai = 0; ai < 2; ai++) {
-                    g[bi][li][ai] = run(bursts[bi], leads[li], amps[ai]);
-                    printf("        %-6d %-6.1f %-6.0f %10.2f %10.2f %10.2f "
-                           "%10d\n", bursts[bi], leads[li], amps[ai],
-                           g[bi][li][ai].worst_err, g[bi][li][ai].worst_jump,
-                           g[bi][li][ai].worst_cam, g[bi][li][ai].reversals);
-                }
-
-        // **This harness was written to REPRODUCE take 285b and does not.**
-        //
-        // It was built first, before any fix, precisely so that the mechanism
-        // could be confirmed before a fix was designed around it. All eight
-        // cells are stable: the worst is 11.03 deg of error and 9.77 deg jumps,
-        // against a real episode of 59.6 deg jumps and sustained clamp-to-clamp
-        // reversals. The reproduction FAILED, and that is the finding.
-        //
-        // What it rules out is worth more than what it was meant to show:
-        // burst delivery, the #73 lead, and driving the camera into X4's 65 deg
-        // clamp are all individually and jointly innocent, across the ranges
-        // take 285b actually exercised. So the oscillation is **not in the servo
-        // arithmetic**, and the in-flight-command compensation I had proposed
-        // would not have fixed it — it would have cost a take to learn that.
-        //
-        // These now assert the invariant that IS true, so the file keeps its
-        // value: if a future change to the servo makes burst delivery unstable,
-        // this catches it offline. They are not a reproduction and must not be
-        // cited as one.
-        for (int bi = 0; bi < 2; bi++)
-            for (int li = 0; li < 2; li++)
-                for (int ai = 0; ai < 2; ai++)
-                    check(g[bi][li][ai].reversals == 0 &&
-                              g[bi][li][ai].worst_jump < 3.0f * 11.0f,
-                          "servo is stable under burst delivery "
-                          "(burst/lead/amp grid)");
-        check(g[1][1][1].worst_cam >= 64.9f,
-              "the +-70 deg arm really does drive the camera into X4's clamp, "
-              "so the grid covers the regime take 285b ran in");
-    }
-
-    // ---- one frame cannot cross the range
-    {
-        x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.115f;
-        x4vr::head_look_observe(s, -65.0f, 0.0f);
-        const x4vr::Delta d = x4vr::head_look_step(s, {65.0f, 0.0f});
-        const float commanded =
-            std::fabs((float)d.dx * s.gain_deg_per_count);
-        check(commanded <= s.max_step_deg + 0.5f,
-              "a 130 deg error still commands at most max_step_deg");
-        printf("      worst single-frame command: %.2f deg\n", commanded);
-    }
-
-    // ---- the stall watch must not mistake success for failure
-    //
-    // This is the test the shipped version needed and did not have. A converged
-    // servo commands little and moves little, which the first implementation
-    // read as a stall: it stood down after 0.66 s of perfect tracking and
-    // thrashed 23 times in one run, so the cockpit never tracked at all.
-    {
-        x4vr::StallWatch w;
-        // A converged servo: tiny commands, tiny motion, for a long time.
-        int events = 0;
-        for (int i = 0; i < 2000; i++)
-            events += (stall_watch_step(w, 0.03f, 0.02f) != 0);
-        check(events == 0 && !w.stalled,
-              "a converged servo never stalls, however long it runs");
-
-        // A real stall: commanding hard into something that does not move.
-        // It re-stalls after each retry probe, which is intended -- but the
-        // backoff must keep that RARE. Over 300 frames of a dead camera a
-        // fixed-interval retry would stall ~4 times; the doubling keeps it to 2.
-        x4vr::StallWatch v;
-        int in = 0;
-        for (int i = 0; i < 300; i++)
-            if (stall_watch_step(v, 1.0f, 0.0f) == 1)
-                in++;
-        check(v.stalled && in >= 1, "commanding into a dead camera stalls");
-        check(in <= 3, "and the backoff keeps re-stalling rare");
-        printf("      stalls in 300 frames of a dead camera: %d\n", in);
-
-        // And it comes back when the camera moves on its own.
-        int out = 0;
-        for (int i = 0; i < 300; i++)
-            if (stall_watch_step(v, 0.0f, 0.5f) == -1)
-                out++;
-        check(!v.stalled && out == 1, "and resumes once when it answers again");
-
-        // A slow window with almost no command must not decide anything: the
-        // ambiguous case has to stay ambiguous rather than guess.
-        x4vr::StallWatch q;
-        for (int i = 0; i < 600; i++)
-            stall_watch_step(q, 0.01f, 0.0f);
-        check(!q.stalled, "a window with too little command decides nothing");
-
-        // **A stall must expire.** Standing down releases the key and stops
-        // commanding, so the camera cannot move on its own -- take 140 stalled
-        // in the menu and was still stalled in the cockpit, tracking dead. A
-        // recovery condition the recovery itself prevents is a trap door.
-        x4vr::StallWatch t;
-        for (int i = 0; i < 300; i++)
-            stall_watch_step(t, 1.0f, 0.0f);
-        check(t.stalled, "stalled against a dead camera");
-        // The servo keeps WANTING to move while stood down -- steering is off,
-        // but the error is still there -- so the watch keeps seeing commands.
-        // What it must never do is stay stalled forever when the camera cannot
-        // move on its own, which is precisely take 140.
-        int retried = 0;
-        for (int i = 0; i < 8000 && retried < 3; i++)
-            if (stall_watch_step(t, 1.0f, 0.0f) == -1)
-                retried++;
-        check(retried >= 3, "and retries, so a dead context is never permanent");
-        printf("      retries observed while nothing ever answers: %d\n",
-               retried);
-    }
-
-    // ---- the dead zone holds still
-    {
-        x4vr::HeadLook s;
-        s.cmd_yaw_deg = 10.0f;
-        const x4vr::Delta d = x4vr::head_look_step(s, {10.05f, 0.0f});
-        check(d.dx == 0 && s.cmd_yaw_deg == 10.0f,
-              "sub-dead-zone head motion commands nothing");
-    }
-
-    // ---- the sign CONVENTION, not just its invertibility
-    //
-    // The previous test only checked that flipping the knob flips the command,
-    // which was true while the default was wrong. This pins the direction:
-    // head_angles() calls +yaw "left" and mouse +xrel turns right, so a
-    // positive head yaw must command a NEGATIVE dx. Take 126 shipped the
-    // opposite and the world rotated with the head instead of standing still.
-    {
-        x4vr::HeadLook s;
-        const x4vr::Delta yaw = x4vr::head_look_step(s, {10.0f, 0.0f});
-        check(yaw.dx < 0, "+yaw (head left) commands -dx (mouse left)");
-        x4vr::HeadLook t;
-        const x4vr::Delta pitch = x4vr::head_look_step(t, {0.0f, 10.0f});
-        check(pitch.dy < 0, "+pitch (head up) commands -dy (mouse up)");
-        check(s.cmd_yaw_deg > 0.0f && t.cmd_pitch_deg > 0.0f,
-              "and the estimate still follows the head, not the mouse");
-    }
-
-    // ---- sign inversion is a knob, not a rewrite
-    {
-        x4vr::HeadLook a, b;
-        b.sign_yaw = -a.sign_yaw; // relative to the default, whatever it is --
-                                  // hardcoding -1 made this pass trivially once
-                                  // -1 became the default, testing nothing.
-        const x4vr::Delta da = x4vr::head_look_step(a, {15.0f, 0.0f});
-        const x4vr::Delta db = x4vr::head_look_step(b, {15.0f, 0.0f});
-        check(da.dx == -db.dx && da.dx != 0,
-              "inverting sign_yaw inverts the command");
-        check(near(a.cmd_yaw_deg, b.cmd_yaw_deg, 1e-4f),
-              "and both still believe the camera went the same way");
-    }
-
-    // ---- recentre: X4 went to zero without telling us
-    {
-        x4vr::HeadLook s;
-        for (int i = 0; i < 100; i++)
-            x4vr::head_look_step(s, {30.0f, 0.0f});
-        check(near(s.cmd_yaw_deg, 30.0f, 0.2f), "parked at 30 deg");
-        x4vr::head_look_recentre(s);
-        check(s.cmd_yaw_deg == 0.0f && s.cmd_pitch_deg == 0.0f,
-              "a recentre event zeroes the estimate");
-        // With the head still at 30, the next step must drive back out to 30
-        // rather than assume it is already there.
-        const x4vr::Delta d = x4vr::head_look_step(s, {30.0f, 0.0f});
-        check(d.dx != 0, "and the next step drives back out to the head");
-    }
-
-    // ---- pitch is clamped by its own, unmeasured limit
-    {
-        x4vr::HeadLook s;
-        for (int i = 0; i < 200; i++)
-            x4vr::head_look_step(s, {0.0f, 89.0f});
-        check(near(s.cmd_pitch_deg, s.pitch_limit_deg, 0.2f),
-              "pitch stops at its own limit, not yaw's");
+        check(worst < 1e-4f, "yaw weight from pitch matches the forward vector");
+        printf("      worst weight mismatch over 0-89 deg: %.2e\n", worst);
     }
 
     // ---- task #77: roll comes back out of the quaternion ------------------
@@ -981,21 +528,21 @@ int main() {
     // refuses the fault AND passes honest motion, so both are asserted here.
     // The negative controls matter more than the positive one: a guard that
     // refuses everything would look identical on the fault case alone.
+    //
+    // Modelled as the write runs it: each tick X4's camera is read (observe),
+    // then the command becomes the angle written.
     {
-        // The measured sequence, verbatim from /tmp/x4vr-take294.log at
-        // t=920748.8-920749.0. head_yaw, x4_yaw.
         const float seq[][2] = {{16.852f, 16.387f},  {17.954f, -0.000f},
                                 {18.176f, 104.123f}, {18.346f, 105.727f},
                                 {18.379f, 119.043f}, {18.317f, 93.751f},
                                 {18.046f, 81.747f},  {17.488f, 76.218f}};
         x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.115f;
         x4vr::head_look_observe(s, seq[0][1], 0.0f); // prime
         float worst_cmd = 0.0f;
         for (size_t i = 1; i < sizeof seq / sizeof seq[0]; i++) {
             x4vr::head_look_observe(s, seq[i][1], 0.0f);
-            x4vr::head_look_step(s, {seq[i][0], 0.0f});
             worst_cmd = std::fmax(worst_cmd, std::fabs(s.cmd_yaw_deg));
+            s.cmd_yaw_deg = seq[i][0]; // the write
         }
         check(s.observe_refused >= 6,
               "#75: the take-294 read-back sequence is refused");
@@ -1008,22 +555,17 @@ int main() {
                (unsigned long long)s.observe_refused, worst_cmd);
     }
     {
-        // NEGATIVE CONTROL 1 -- an honest fast sweep must not be refused. This
-        // is the case the guard could plausibly break: during the dead time
-        // cmd runs ahead of the read-back, and if that gap reached the
-        // threshold the servo would start disbelieving its own success.
+        // An honest 250 deg/s sweep: X4 shows what was written 3 ticks ago
+        // (take 291's measured dead time).
         x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.115f;
-        float cam = 0.0f;
-        float inflight[3] = {0, 0, 0}; // take 291's measured 3-tick dead time
+        float written[4] = {0, 0, 0, 0};
         for (int i = 0; i < 400; i++) {
             const float head = 70.0f * std::sin(i * 0.05f); // ~250 deg/s peak
-            x4vr::head_look_observe(s, cam, 0.0f);
-            const x4vr::Delta d = x4vr::head_look_step(s, {head, 0.0f});
-            cam += inflight[0];
-            inflight[0] = inflight[1];
-            inflight[1] = inflight[2];
-            inflight[2] = s.sign_yaw * (float)d.dx * s.gain_deg_per_count;
+            x4vr::head_look_observe(s, written[0], 0.0f);
+            for (int k = 0; k < 3; k++)
+                written[k] = written[k + 1];
+            written[3] = head;
+            s.cmd_yaw_deg = head; // the write
         }
         check(s.observe_refused == 0,
               "#75: an honest 250 deg/s sweep with 3 ticks of dead time is "
@@ -1032,45 +574,42 @@ int main() {
                (unsigned long long)s.observe_refused);
     }
     {
-        // NEGATIVE CONTROL 2 -- the head past X4's stop. cmd walks out to
-        // yaw_limit while the read-back pins at 65, so the gap is a standing
-        // 20 deg. If the threshold were set at the gap rather than above it,
-        // every clamped moment would be read as a fault.
         x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.115f;
-        s.yaw_limit_deg = 85.0f;
         for (int i = 0; i < 200; i++) {
             x4vr::head_look_observe(s, 65.0f, 0.0f); // X4 pinned at its stop
-            x4vr::head_look_step(s, {85.0f, 0.0f});  // head asks for more
+            s.cmd_yaw_deg = 85.0f;                   // the head asks for more
         }
         check(s.observe_refused == 0,
-              "#75: a head held past X4's stop is not a fault (yaw_limit 85 "
+              "#75: a head held past X4's stop is not a fault (85 written "
               "against a 65 deg stop)");
     }
     {
-        // The budget must RUN OUT. A guard that never yields would strand the
-        // servo pushing at a camera that has genuinely moved -- the map-view
-        // accelerator again.
         x4vr::HeadLook s;
-        s.gain_deg_per_count = 0.115f;
         x4vr::head_look_observe(s, 0.0f, 0.0f);
         for (int i = 0; i < 40; i++)
             x4vr::head_look_observe(s, 120.0f, 0.0f); // X4 really is elsewhere
         check(s.observe_resyncs >= 1 && s.cmd_yaw_deg > 119.0f,
-              "#75: the refusal budget runs out and the servo resynchronises");
+              "#75: the refusal budget runs out and the command resynchronises");
         printf("      sustained move: %llu refused, %llu resync(s), cmd %.1f\n",
                (unsigned long long)s.observe_refused,
                (unsigned long long)s.observe_resyncs, s.cmd_yaw_deg);
     }
     {
-        // And it must be switchable off, or every earlier take stops being
-        // reproducible.
         x4vr::HeadLook s;
         s.observe_max_jump_deg = 0.0f;
         x4vr::head_look_observe(s, 0.0f, 0.0f);
         x4vr::head_look_observe(s, 119.043f, 0.0f);
         check(s.observe_refused == 0 && s.cmd_yaw_deg > 119.0f,
               "#75: observe_max_jump_deg = 0 restores the unguarded behaviour");
+    }
+    {
+        // head_look_recentre: X4 went to zero without telling us.
+        x4vr::HeadLook s;
+        x4vr::head_look_observe(s, 30.0f, 0.0f);
+        x4vr::head_look_recentre(s);
+        x4vr::head_look_observe(s, 0.0f, 0.0f);
+        check(s.cmd_yaw_deg == 0.0f && s.observe_refused == 0,
+              "recentre: the command follows X4 back to zero, nothing refused");
     }
 
     printf(g_fail ? "\n%d case(s) FAILED\n" : "\nall cases passed\n", g_fail);
