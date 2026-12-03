@@ -74,16 +74,26 @@ struct Run {
     double level_at = -1;     // first time |body| < 1 after the start
     double body_end = 0;
     double body_yaw_end = 0;
+    bool gave_up_wrong_way = false;
     Leveller L;
 };
 
-// 60 Hz ticks for `secs`; the head sways; `eligible(t)` says when levelling may act.
-template <class Eligible, class Head>
-static Run simulate(Plant &p, double secs, Eligible eligible, Head head) {
+// No hands on the look keys.
+static bool nobody(double, Plant &) { return false; }
+
+// 60 Hz ticks for `secs`; the head sways; `eligible(t)` says when levelling may
+// act; `player(t, plant)` is his own looking: it moves the body itself and says
+// whether a look key (or the stick) is held this tick.
+template <class Eligible, class Head, class Player = bool (*)(double, Plant &)>
+static Run simulate(Plant &p, double secs, Eligible eligible, Head head,
+                    Player player = nobody, bool invert_setting = false,
+                    float sens_setting = 0.5f) {
     Run r;
+    r.L.set_mouse(invert_setting, sens_setting);
     Liveness live;
     for (int i = 0; i <= (int)(secs * 60); i++) {
         const double t = i / 60.0;
+        const bool held = player(t, p);
         p.tick();
         double hy = 0, hp = 0;
         head(t, &hy, &hp);
@@ -101,7 +111,10 @@ static Run simulate(Plant &p, double secs, Eligible eligible, Head head) {
         float b = 0.f;
         in.have = body_pitch_deg(rpch, (float)hy, (float)hp, &b);
         in.body_deg = b;
+        in.player = held;
         const Out o = step(r.L, in);
+        if (o.ev == Event::GaveUp)
+            r.gave_up_wrong_way = o.wrong_way;
         if (o.dy) {
             r.pushes++;
             r.counts += o.dy < 0 ? -o.dy : o.dy;
@@ -269,28 +282,136 @@ int main() {
               msg);
     }
     {
+        // X4's setting says inverted, and it is: levelled the right way at once.
         Plant p;
         p.body = -12.0;
-        p.gain = -kGainDegPerCount; // inverted mouse y
+        p.gain = -kGainDegPerCount;
+        Run r = simulate(p, 10.0, always, sway, nobody, true, 0.5f);
+        char msg[200];
+        snprintf(msg, sizeof msg,
+                 "invert_fp_mouse_pitch true: level (%.2f deg) in %llu move(s), never the "
+                 "wrong way", r.body_end, (unsigned long long)r.L.moves);
+        check(std::fabs(r.body_end) < 0.3 && r.L.moves == 1 && r.L.give_ups == 0, msg);
+    }
+    {
+        // The setting says not inverted but X4 is (changed in-game, unread):
+        // one move the wrong way, then it stops -- never a second.
+        Plant p;
+        p.body = -12.0;
+        p.gain = -kGainDegPerCount;
         Run r = simulate(p, 10.0, always, sway);
         char msg[200];
         snprintf(msg, sizeof msg,
-                 "an inverted mouse: the first move goes the wrong way, the sign is learnt "
-                 "(%llu flip), level at %.2f deg", (unsigned long long)r.L.flips, r.body_end);
-        check(r.L.flips == 1 && std::fabs(r.body_end) < kDeadbandDeg, msg);
+                 "the setting wrong about inversion: one move the wrong way (body %.1f), "
+                 "then it gives up, the other way said", r.body_end);
+        check(r.L.moves == 1 && r.L.give_ups == 1 && r.gave_up_wrong_way &&
+                  std::fabs(r.body_end + 24.0) < 1.0,
+              msg);
     }
-    for (double k : {0.5, 2.0, 3.0}) {
+    {
+        // Sensitivity 1.0: X4 moves twice as far per count; the setting says so.
+        Plant p;
+        p.body = -15.0;
+        p.gain = kGainDegPerCount * 2.0;
+        Run r = simulate(p, 8.0, always, sway, nobody, false, 1.0f);
+        char msg[160];
+        snprintf(msg, sizeof msg,
+                 "sensitivity_fp_mouse_pitch 1.0: level (%.2f deg) in %llu move(s)",
+                 r.body_end, (unsigned long long)r.L.moves);
+        check(std::fabs(r.body_end) < 0.3 && r.L.moves == 1, msg);
+    }
+    {
+        // Take 505: levelling from -18.6, and he taps the down arrow during the
+        // move and again while it settles. Each press: the body down 5 deg.
+        Plant p;
+        p.body = -18.6;
+        auto taps = [](double t, Plant &pl) {
+            for (double at : {1.30, 1.60, 2.20, 2.45}) {
+                if (t >= at && t < at + 0.08) {
+                    pl.body -= 5.0 / (0.08 * 60.0);
+                    return true;
+                }
+            }
+            return false;
+        };
+        Run r = simulate(p, 10.0, always, sway, taps);
+        char msg[240];
+        snprintf(msg, sizeof msg,
+                 "take 505: arrow taps during a move and its settle — it steps aside (%llu "
+                 "yield(s)), learns nothing wrong (step %.4f), then levels (%.2f deg), no "
+                 "give-up",
+                 (unsigned long long)r.L.yields, r.L.gain, r.body_end);
+        check(r.L.yields >= 1 && r.L.give_ups == 0 && std::fabs(r.body_end) < 0.3 &&
+                  r.L.gain < 0.f,
+              msg);
+    }
+    {
+        // Holding the key: nothing pushed while it is held, levelled after.
+        Plant p;
+        bool pushed_while_held = false;
+        Leveller L;
+        L.set_mouse(false, 0.5f);
+        Liveness live;
+        for (int i = 0; i <= 8 * 60; i++) {
+            const double t = i / 60.0;
+            const bool held = t >= 1.0 && t < 2.5;
+            if (held)
+                p.body += 30.0 / 60.0; // looking up at 30 deg/s
+            p.tick();
+            double hy, hp;
+            sway(t, &hy, &hp);
+            float ry, rp;
+            x4_reading(hy, hp, p.body_yaw, p.body, false, &ry, &rp);
+            Input in;
+            in.now = t;
+            in.eligible = true;
+            in.live = live.update(t, ry, rp, (float)hy, (float)hp);
+            float b = 0.f;
+            in.have = body_pitch_deg(rp, (float)hy, (float)hp, &b);
+            in.body_deg = b;
+            in.player = held;
+            const Out o = step(L, in);
+            if (o.dy && held)
+                pushed_while_held = true;
+            p.push(o.dy);
+        }
+        char msg[160];
+        snprintf(msg, sizeof msg,
+                 "holding look-up for 1.5 s: nothing pushed while held, level after (%.2f "
+                 "deg); not counted off level while his (%.1f s)",
+                 p.body, L.off_longest_s);
+        check(!pushed_while_held && std::fabs(p.body) < 0.3 && L.off_longest_s < 5.0, msg);
+    }
+    for (double k : {0.5, 1.5, 2.0}) {
+        // X4 answering differently from what its sensitivity setting gives:
+        // within the step's bounds, levelled.
         Plant p;
         p.body = -15.0;
         p.gain = kGainDegPerCount * k;
         Run r = simulate(p, 12.0, always, sway);
         char msg[200];
         snprintf(msg, sizeof msg,
-                 "X4's mouse %.1fx as sensitive as take 335's: level at %.2f deg in %llu "
-                 "move(s), no give-up",
+                 "X4 %.1fx what its setting gives: level at %.2f deg in %llu move(s), no "
+                 "give-up",
                  k, r.body_end, (unsigned long long)r.L.moves);
         check(std::fabs(r.body_end) < kDeadbandDeg && r.L.give_ups == 0 &&
                   r.L.moves <= (uint64_t)kMaxRounds,
+              msg);
+    }
+    {
+        // 3x: past the step's bound (2x). Each move overshoots by half; it
+        // closes in, never diverges, and after its rounds it stops -- a
+        // give-up the scorer FAILs, which is how a wrong model gets reported.
+        Plant p;
+        p.body = -15.0;
+        p.gain = kGainDegPerCount * 3.0;
+        Run r = simulate(p, 12.0, always, sway);
+        char msg[200];
+        snprintf(msg, sizeof msg,
+                 "X4 3.0x what its setting gives (past the 2x bound): closes in to %.2f deg "
+                 "from -15, never diverging, then stops after %d rounds (%llu give-up)",
+                 r.body_end, kMaxRounds, (unsigned long long)r.L.give_ups);
+        check(std::fabs(r.body_end) < 5.0 && r.L.give_ups == 1 && r.L.moves == (uint64_t)kMaxRounds,
               msg);
     }
     {

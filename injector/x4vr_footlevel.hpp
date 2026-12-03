@@ -34,9 +34,18 @@
 // the whole time and released it at once. So: Liveness says when the reading
 // can be believed, a move is planned only from an estimate that held steady,
 // each move is checked when it settles, and a move X4 did not follow ends it.
-// The gain is take 335's (0.1055 deg of pitch per count of mouse y, r -0.94),
-// corrected by what each move achieved, within bounds, and its sign is learnt
-// if the first move goes the wrong way (an inverted mouse).
+// The direction and the base step come from X4's own settings
+// (invert_fp_mouse_pitch, sensitivity_fp_mouse_pitch: set_mouse), scaled from
+// take 335's 0.1055 deg of pitch per count at 0.50; the step is then corrected
+// within bounds by what each move achieved.
+//
+// **He comes first** (take 505). While he turns the view himself -- the keys
+// bound to look up/down on foot, or the pad's right stick -- a move stops and
+// teaches nothing; levelling resumes once he lets go and the view holds still.
+// Take 505 learnt from moves his arrow presses had cut short: twice it took
+// them for an inverted mouse, turned its sign, and threw the body 61 deg the
+// wrong way. The sign is no longer learnt at all, and only a move he did not
+// touch corrects the step.
 #pragma once
 
 #include <cmath>
@@ -151,7 +160,7 @@ constexpr float kOffLevelDeg = 3.0f;      // the scorer's "off level"
 constexpr float kLearnDeg = 3.0f;         // a move smaller than this teaches nothing
 
 enum class State { Idle, Moving, Settling, GaveUp };
-enum class Event { None, Started, Settled, Flipped, GaveUp, Aborted };
+enum class Event { None, Started, Settled, GaveUp, Aborted };
 
 struct Input {
     double now = 0.0;
@@ -159,16 +168,20 @@ struct Input {
     bool live = false;     // Liveness
     bool have = false;     // body_pitch_deg solved
     float body_deg = 0.f;
+    bool player = false;   // he is turning the view's pitch himself (a look key, the pad)
 };
 
 struct Out {
     int dy = 0;         // mouse y to push this tick
     Event ev = Event::None;
-    float a = 0.f, b = 0.f; // Started: from, by | Settled: at, moved | GaveUp: at
-    double dur = 0.0;   // Started (or Settled/Flipped with `again`): over how long
+    float a = 0.f, b = 0.f; // Started: from, by | Settled: at, moved | GaveUp: at, moved
+    float of = 0.f;     // Settled/GaveUp: the move's own size
+    double dur = 0.0;   // Started (or Settled with `again`): over how long
     int counts = 0;     // ...in how many counts
-    bool again = false; // Settled/Flipped: a further move started, by `by`
+    bool again = false; // Settled: a further move started, by `by`
     float by = 0.f;
+    bool yielded = false; // Aborted: because he turned the view himself
+    bool wrong_way = false; // GaveUp: the body went the other way
 };
 
 struct Leveller {
@@ -184,16 +197,25 @@ struct Leveller {
     int counts_total = 0, counts_sent = 0;
     double move_t0 = 0.0, move_dur = 0.0, settle_until = 0.0;
     int rounds = 0;
+    float base_gain = kGainDegPerCount; // from X4's settings (set_mouse)
     float gain = kGainDegPerCount;
     float gave_up_at = 0.f;
     // Off level (|estimate| > kOffLevelDeg while eligible and believed).
     double off_since = -1.0, last_t = -1.0;
     // The run's account.
-    uint64_t moves = 0, settled = 0, flips = 0, give_ups = 0, aborted = 0;
+    uint64_t moves = 0, settled = 0, give_ups = 0, aborted = 0, yields = 0;
     uint64_t counts_pushed = 0;
     double moved_deg = 0.0, off_s = 0.0, off_longest_s = 0.0;
     float worst_deg = 0.f;
 
+    // X4's on-foot mouse pitch: inverted or not, and its sensitivity (0.50 is
+    // what take 335 measured at). Resets the step to it.
+    void set_mouse(bool invert, float sens) {
+        if (!(sens > 0.01f && sens < 100.f))
+            sens = 0.5f;
+        base_gain = kGainDegPerCount * (sens / 0.5f) * (invert ? -1.f : 1.f);
+        gain = base_gain;
+    }
     void window_reset() {
         win_t0 = -1.0;
         win_n = 0;
@@ -265,7 +287,8 @@ struct Leveller {
 // One tick. Returns the mouse y to push now, and what happened.
 inline Out step(Leveller &L, const Input &in) {
     Out o;
-    const bool counted = in.eligible && in.live && in.have;
+    // While he tilts the view himself it is his, not "off level".
+    const bool counted = in.eligible && in.live && in.have && !in.player;
     L.off_level_tick(in.now, counted && L.eligible_since >= 0.0 &&
                                  in.now - L.eligible_since >= kEntryS,
                      in.body_deg);
@@ -283,6 +306,20 @@ inline Out step(Leveller &L, const Input &in) {
     }
     if (L.eligible_since < 0.0)
         L.eligible_since = in.now;
+    if (in.player) {
+        // He is turning the view: stop, learn nothing, start over once he
+        // lets go and the view holds still.
+        if (L.state == State::Moving) {
+            L.aborted++;
+            L.yields++;
+            o.ev = Event::Aborted;
+            o.yielded = true;
+        }
+        L.state = State::Idle;
+        L.rounds = 0;
+        L.window_reset();
+        return o;
+    }
     if (in.now - L.eligible_since < kEntryS)
         return o;
 
@@ -336,31 +373,30 @@ inline Out step(Leveller &L, const Input &in) {
         const float moved = mean - L.start_deg;
         const float ratio = L.planned_deg != 0.f ? moved / L.planned_deg : 0.f;
         L.settled++;
+        o.of = L.planned_deg;
         if (std::fabs(L.planned_deg) < kLearnDeg) {
             // Too small to tell X4's response from the estimate's noise.
             o.ev = Event::Settled;
-        } else if (ratio < -0.3f) {
-            // It went the other way: X4's mouse y is inverted. Learnt once
-            // per direction, from the move itself.
-            L.gain = -L.gain;
-            L.flips++;
-            o.ev = Event::Flipped;
         } else if (ratio < 0.2f) {
-            // X4 did not follow: stop pushing into something that ignores it.
+            // A move he did not touch, and X4 did not follow it -- or went the
+            // other way, against its own inversion setting. Stop pushing.
             L.state = State::GaveUp;
             L.gave_up_at = mean;
             L.give_ups++;
             o.ev = Event::GaveUp;
+            o.wrong_way = ratio < 0.f;
             o.a = mean;
             o.b = moved;
             return o;
         } else {
-            float r = ratio < 0.5f ? 0.5f : (ratio > 2.f ? 2.f : ratio);
-            float g = L.gain * r;
-            const float lo = 0.25f * std::fabs(kGainDegPerCount);
-            const float hi = 4.f * std::fabs(kGainDegPerCount);
-            const float mag = std::fabs(g) < lo ? lo : (std::fabs(g) > hi ? hi : std::fabs(g));
-            L.gain = g < 0.f ? -mag : mag;
+            // The step, corrected by what this move achieved, kept within
+            // half and twice what X4's settings give, with their sign.
+            const float r = ratio < 0.5f ? 0.5f : (ratio > 2.f ? 2.f : ratio);
+            const float lo = 0.5f * std::fabs(L.base_gain);
+            const float hi = 2.f * std::fabs(L.base_gain);
+            float mag = std::fabs(L.gain) * r;
+            mag = mag < lo ? lo : (mag > hi ? hi : mag);
+            L.gain = L.base_gain < 0.f ? -mag : mag;
             o.ev = Event::Settled;
         }
         o.a = mean;

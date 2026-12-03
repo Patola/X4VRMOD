@@ -1344,13 +1344,14 @@ absent "declturn phases: a timed A/B from before -> no per-phase rows" /tmp/cens
 # ------------------------------------------ footlevel: on foot the body kept level
 flfmt=1
 for frag in '"footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "' \
-            '"all, worst %.1f deg; %llu count(s) pushed; %llu flip(s), %llu "' \
+            '"all, worst %.1f deg; %llu count(s) pushed; %llu yield(s) to him, %llu "' \
             '"give-up(s), %llu stopped; off level (past %.0f deg) %.1f s in all, "' \
             '"longest %.1f s; gain %.4f deg/count",' \
             '"footlevel: body pitch %+.1f deg -> levelling by %+.1f deg: %d "' \
             '"footlevel: settled at %+.1f deg (moved %+.1f of %+.1f)%s"' \
             '"footlevel: GAVE UP at %+.1f deg — the last move shifted the body "' \
-            '"(conversation state %s)",'; do
+            '"(conversation state %s); it steps aside while he looks up or down "' \
+            '"he is turning the view himself"'; do
     grep -qF -- "$frag" injector/x4vr_inject.cpp || { flfmt=0; echo "        missing: $frag"; }
 done
 [ $flfmt -eq 1 ] && ok "footlevel: the planted lines match the injector's formats" \
@@ -1369,6 +1370,13 @@ plant /tmp/census-fl-gu.log "$flon" "$flst" '[  999976.200] inject  footlevel: G
 want "footlevel: a give-up -> FAIL" /tmp/census-fl-gu.log "FAIL|  - " "footlevel: GAVE UP 1 time(s)"
 plant /tmp/census-fl-long.log "$flon" "$flst" "$flse" "$(flper 0 7.5 7.5)"
 want "footlevel: 7.5 s off level -> FAIL" /tmp/census-fl-long.log "FAIL|  - " "stayed past 3 deg off level for 7.5 s"
+flnew='[  999980.000] inject  footlevel (periodic): 2 move(s), 1 settled, 20.6 deg moved in all, worst 18.6 deg; 180 count(s) pushed; 1 yield(s) to him, 0 give-up(s), 1 stopped; off level (past 3 deg) 1.2 s in all, longest 1.2 s; gain -0.1055 deg/count'
+flyield='[  999975.500] inject  footlevel: move stopped after 40 of 161 count(s) — he is turning the view himself'
+plant /tmp/census-fl-new.log "$flon" "$flst" "$flyield" "$flse" "$flnew"
+want "footlevel: the account since take 506 (yields)" /tmp/census-fl-new.log footlevel "1 yield(s) to him, 0 give-up(s)"
+want "footlevel: a move he interrupted -> said" /tmp/census-fl-new.log "footlevel  t" "move stopped (he turned the view himself)"
+absent "footlevel: a yield is not a FAIL" /tmp/census-fl-new.log "FAIL  footlevel"
+want "footlevel: take 505's flip(s) still read" /tmp/census-fl-ok.log footlevel "0 flip(s), 0 give-up(s)"
 plant /tmp/census-fl-old.log '[  999970.000] layer   declrot: ON FOOT — declaring head-look'"'"'s written angle'
 want "footlevel: walking in a build without it -> said" /tmp/census-fl-old.log footlevel "this build does not level the body on foot"
 absent "footlevel: no walking, no footlevel -> silent" "$BASE" footlevel

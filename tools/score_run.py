@@ -5351,12 +5351,12 @@ def main(path):
     fl_on = re.search(r"footlevel: ON — .*?\(conversation state (read|NOT read)", text)
     fl_per = re.findall(r"footlevel \(periodic\): (\d+) move\(s\), (\d+) settled, ([\d.]+) deg "
                         r"moved in all, worst ([\d.]+) deg; (\d+) count\(s\) pushed; (\d+) "
-                        r"flip\(s\), (\d+) give-up\(s\), (\d+) stopped; off level \(past "
+                        r"(flip\(s\)|yield\(s\) to him), (\d+) give-up\(s\), (\d+) stopped; off level \(past "
                         r"(\d+) deg\) ([\d.]+) s in all, longest ([\d.]+) s; gain (-?[\d.]+) "
                         r"deg/count", text)
     fl_ev = re.findall(r"^\[\s*([\d.]+)\]\s+inject\s+footlevel: (body pitch ([-+][\d.]+) deg -> "
                        r"levelling by ([-+][\d.]+) deg|settled at ([-+][\d.]+) deg|GAVE UP at "
-                       r"([-+][\d.]+) deg|move stopped|the body went the other way)", text, re.M)
+                       r"([-+][\d.]+) deg|move stopped[^\n]*|the body went the other way)", text, re.M)
     if fl_on or fl_per or fl_ev:
         print(f"footlevel ON — conversation state "
               f"{fl_on.group(1) if fl_on else 'not said'}"
@@ -5372,16 +5372,19 @@ def main(path):
             elif g[5]:
                 print(f"footlevel  t {t:10.1f}    GAVE UP at {float(g[5]):+.1f} deg")
             elif g[1].startswith("move stopped"):
-                print(f"footlevel  t {t:10.1f}    move stopped (a conversation, a menu, the "
-                      f"seat, or X4's reading)")
+                why = ("he turned the view himself" if "turning the view himself" in g[1]
+                       else "a conversation, a menu, the seat, or X4's reading")
+                print(f"footlevel  t {t:10.1f}    move stopped ({why})")
             else:
                 print(f"footlevel  t {t:10.1f}    went the other way: X4's mouse y inverted, "
                       f"sign turned")
         if fl_per:
-            (mv, st, deg, worst, counts, flips, gu, stop, offd, off, longest,
+            (mv, st, deg, worst, counts, nfy, kind, gu, stop, offd, off, longest,
              gain) = fl_per[-1]
+            fy = (f"{nfy} flip(s)" if kind.startswith("flip")
+                  else f"{nfy} yield(s) to him")
             print(f"footlevel {mv} move(s), {st} settled, {float(deg):.1f} deg in all, worst "
-                  f"{float(worst):.1f} deg; {flips} flip(s), {gu} give-up(s), {stop} "
+                  f"{float(worst):.1f} deg; {fy}, {gu} give-up(s), {stop} "
                   f"stopped; past {offd} deg off level {float(off):.1f} s in all, longest "
                   f"{float(longest):.1f} s; gain {float(gain):.4f} deg/count")
             if int(gu):

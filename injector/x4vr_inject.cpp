@@ -614,6 +614,56 @@ Profile load_inputmap_profile(const char *path) {
     return p;
 }
 
+// On foot, what turns the body's pitch (x4vr_footlevel.hpp), read from the
+// inputmap X4 is served: the keys bound to look up/down (a bit per SDL
+// scancode; the arrows until a file says otherwise), and X4's mouse pitch
+// inversion and sensitivity. `g_fp_look_gen` counts the readings.
+std::atomic<uint64_t> g_fp_look_mask[2] = {{0}, {(1ull << (81 - 64)) | (1ull << (82 - 64))}};
+std::atomic<bool> g_fp_invert{false};
+std::atomic<float> g_fp_sens{0.5f};
+std::atomic<unsigned> g_fp_look_gen{0};
+// He is turning the view's pitch himself: a look key down (a bit per scancode),
+// any look key event (a tap between two ticks), the pad's right stick off-centre.
+std::atomic<uint64_t> g_fp_keys_down[2] = {{0}, {0}};
+std::atomic<uint64_t> g_fp_key_events{0};
+std::atomic<bool> g_fp_pad_pitch{false};
+
+static bool fp_look_key(unsigned sc) {
+    if (sc >= 128)
+        return false;
+    return (g_fp_look_mask[sc / 64].load(std::memory_order_relaxed) >> (sc % 64)) & 1u;
+}
+
+static void fp_look_from_inputmap(const std::string &xml, const char *path) {
+    const x4vr::FpLook f = x4vr::read_fp_look(xml);
+    uint64_t m[2] = {0, 0};
+    char names[96] = "";
+    if (f.nkeys == 0) {
+        m[1] |= (1ull << (81 - 64)) | (1ull << (82 - 64));
+        snprintf(names, sizeof names, "the arrows (none bound on the keyboard: X4's default)");
+    } else {
+        size_t at = 0;
+        for (int i = 0; i < f.nkeys; i++) {
+            m[f.keys[i] / 64] |= 1ull << (f.keys[i] % 64);
+            at += (size_t)snprintf(names + at, sizeof names - at, "%s%d", i ? ", " : "scancodes ",
+                                   f.keys[i]);
+            if (at >= sizeof names)
+                break;
+        }
+    }
+    g_fp_look_mask[0].store(m[0], std::memory_order_relaxed);
+    g_fp_look_mask[1].store(m[1], std::memory_order_relaxed);
+    g_fp_invert.store(f.have_invert && f.invert, std::memory_order_relaxed);
+    g_fp_sens.store(f.have_sens ? f.sens : 0.5f, std::memory_order_relaxed);
+    g_fp_look_gen.fetch_add(1, std::memory_order_relaxed);
+    X4VR_LOG("inputmap: %s: on foot, mouse pitch %s%s, sensitivity %.2f%s; look up/down "
+             "keys: %s%s",
+             path, f.have_invert ? (f.invert ? "INVERTED" : "not inverted") : "not inverted",
+             f.have_invert ? "" : " (not in the file)", f.have_sens ? f.sens : 0.5f,
+             f.have_sens ? "" : " (not in the file)", names,
+             f.unmapped ? " (and a key the leveller cannot name: it will not see that one)" : "");
+}
+
 // Build the rebound inputmap and return a stream over it, or nullptr to fall
 // back to the real file.
 FILE *open_patched_inputmap(const char *path) {
@@ -635,6 +685,7 @@ FILE *open_patched_inputmap(const char *path) {
     }
     X4VR_LOG("inputmap: %s: %d binding(s) -> %s (was %s)", path, n,
              x4vr::headlook_code(), old.c_str());
+    fp_look_from_inputmap(xml, path);
 
     // memfd, not fmemopen: an fmemopen stream has no real descriptor, and a
     // reader that calls fileno()/fstat()/mmap() silently falls back to its
@@ -1775,6 +1826,17 @@ void note_key_event(const Sdl3KeyEvent *k, const char *via, int action) {
     // scancode, so the budget is split by timestamp instead: SDL stamps a
     // genuine event, and ours goes in as zero unless SDL fills it.
     const bool ours = k->reserved == kOurEventMagic;
+    // On foot the leveller steps aside while he looks up or down himself.
+    // Before every budget below: a press it misses is a move it learns from.
+    if (!ours && fp_look_key(k->scancode)) {
+        const uint64_t bit = 1ull << (k->scancode % 64);
+        auto &w = g_fp_keys_down[k->scancode / 64];
+        if (k->down)
+            w.fetch_or(bit, std::memory_order_relaxed);
+        else
+            w.fetch_and(~bit, std::memory_order_relaxed);
+        g_fp_key_events.fetch_add(1, std::memory_order_relaxed);
+    }
     // `raw` is the platform scancode -- the evdev code on Linux -- and ours is
     // zero because we have no way to derive it. It is the last field that still
     // differs from a real press, so a real one of OUR key donates it, exactly
@@ -6266,12 +6328,12 @@ static void footlevel_report(bool force) {
     was_aborted = L.aborted;
     was_off = L.off_s;
     X4VR_LOG("footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "
-             "all, worst %.1f deg; %llu count(s) pushed; %llu flip(s), %llu "
+             "all, worst %.1f deg; %llu count(s) pushed; %llu yield(s) to him, %llu "
              "give-up(s), %llu stopped; off level (past %.0f deg) %.1f s in all, "
              "longest %.1f s; gain %.4f deg/count",
              (unsigned long long)L.moves, (unsigned long long)L.settled,
              L.moved_deg, L.worst_deg, (unsigned long long)L.counts_pushed,
-             (unsigned long long)L.flips, (unsigned long long)L.give_ups,
+             (unsigned long long)L.yields, (unsigned long long)L.give_ups,
              (unsigned long long)L.aborted, x4vr::footlevel::kOffLevelDeg, L.off_s,
              L.off_longest_s, L.gain);
 }
@@ -6296,15 +6358,52 @@ static void footlevel_tick(bool foot_now, bool hold_menu, bool have_cam,
         in.have = body_pitch_deg(cam.pitch, wy, wp, &b);
         in.body_deg = b;
     }
+    {
+        // X4's settings, whenever the inputmap is (re)read.
+        static unsigned gen = 0;
+        const unsigned g = g_fp_look_gen.load(std::memory_order_relaxed);
+        if (g != gen) {
+            gen = g;
+            g_footlevel.set_mouse(g_fp_invert.load(std::memory_order_relaxed),
+                                  g_fp_sens.load(std::memory_order_relaxed));
+        }
+        static uint64_t events = 0;
+        static double last_key = -1e9;
+        const uint64_t e = g_fp_key_events.load(std::memory_order_relaxed);
+        if (e != events)
+            last_key = in.now;
+        events = e;
+        bool held = g_fp_keys_down[0].load(std::memory_order_relaxed) ||
+                    g_fp_keys_down[1].load(std::memory_order_relaxed);
+        // A release can be missed while X4 has the keys elsewhere (a menu, a
+        // conversation, the seat): leaving the foot forgets what was held. And
+        // a last resort, not relying on auto-repeat (no log shows whether X4
+        // gets repeats): nobody holds a look key 10 s on end.
+        static bool was_eligible = false;
+        const bool eligible_now = in.eligible;
+        if (held && ((was_eligible && !eligible_now) || in.now - last_key > 10.0)) {
+            g_fp_keys_down[0].store(0, std::memory_order_relaxed);
+            g_fp_keys_down[1].store(0, std::memory_order_relaxed);
+            if (in.now - last_key > 10.0)
+                X4VR_LOG("footlevel: a look key held 10 s with no event — its release "
+                         "was missed; taken as released");
+            held = false;
+        }
+        was_eligible = eligible_now;
+        in.player = held || in.now - last_key < 0.1 ||
+                    g_fp_pad_pitch.load(std::memory_order_relaxed);
+    }
     static bool said = false;
     if (in.eligible && !said) {
         said = true;
         X4VR_LOG("footlevel: ON — on foot the body is kept level: a pitch past %.1f "
                  "deg is eased back at %.0f deg/s with mouse y of our own, its yaw "
                  "left as X4 put it; while a conversation is open X4 keeps the view "
-                 "(conversation state %s)",
+                 "(conversation state %s); it steps aside while he looks up or down "
+                 "himself; step %.4f deg/count from X4's settings",
                  kDeadbandDeg, kRateDegS,
-                 conv == 0 ? "read" : "NOT read: the pointer's release stands in for it");
+                 conv == 0 ? "read" : "NOT read: the pointer's release stands in for it",
+                 g_footlevel.base_gain);
     }
     const int was_sent = g_footlevel.counts_sent, was_total = g_footlevel.counts_total;
     const Out o = step(g_footlevel, in);
@@ -6322,25 +6421,22 @@ static void footlevel_tick(bool foot_now, bool hold_menu, bool have_cam,
         break;
     case Event::Settled:
         X4VR_LOG("footlevel: settled at %+.1f deg (moved %+.1f of %+.1f)%s", o.a, o.b,
-                 g_footlevel.planned_deg, again);
-        break;
-    case Event::Flipped:
-        X4VR_LOG("footlevel: the body went the other way (moved %+.1f) — X4's mouse "
-                 "y is inverted here, the sign is turned (gain %.4f)%s",
-                 o.b, g_footlevel.gain, again);
+                 o.of, again);
         break;
     case Event::GaveUp:
         X4VR_LOG("footlevel: GAVE UP at %+.1f deg — the last move shifted the body "
-                 "%+.1f deg; nothing more is pushed until the body moves or he leaves "
-                 "the foot",
-                 o.a, o.b);
+                 "%+.1f deg of %+.1f%s; nothing more is pushed until the body moves or "
+                 "he leaves the foot",
+                 o.a, o.b, o.of,
+                 o.wrong_way ? ", the other way: against X4's inversion setting" : "");
         footlevel_report(true);
         break;
     case Event::Aborted:
         X4VR_LOG("footlevel: move stopped after %d of %d count(s) — %s", was_sent,
                  was_total,
-                 in.eligible ? "X4's reading stopped answering"
-                             : "a conversation, a menu or the seat took over");
+                 o.yielded     ? "he is turning the view himself"
+                 : in.eligible ? "X4's reading stopped answering"
+                               : "a conversation, a menu or the seat took over");
         break;
     case Event::None:
         break;
@@ -8832,6 +8928,11 @@ void pad_note_event(uint32_t type, const Sdl3AxisEvent *a) {
         break;
     case SDL_EV_PAD_AXIS:
         pad_note_axis(a, true);
+        // The right stick's up/down, X4's INPUT_RANGE_FP_PITCH on foot: while
+        // it is off-centre he is looking himself (x4vr_footlevel.hpp).
+        if (a->axis == 3)
+            g_fp_pad_pitch.store(a->value > 8000 || a->value < -8000,
+                                 std::memory_order_relaxed);
         break;
     case SDL_EV_JOY_BUTTON_DOWN:
     case SDL_EV_PAD_BUTTON_DOWN:

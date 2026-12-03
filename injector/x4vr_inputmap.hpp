@@ -158,4 +158,117 @@ inline int bind_headlook(std::string &xml, std::string *old_desc = nullptr) {
                        "INPUT_SOURCE_KEYBOARD", headlook_code(), old_desc);
 }
 
+// ---- on foot: what turns the body's pitch (x4vr_footlevel.hpp) -------------
+//
+// The leveller pushes mouse y of its own, so it needs what X4 does with mouse
+// y on foot: `invert_fp_mouse_pitch` and `sensitivity_fp_mouse_pitch`, params
+// of this same file. Take 505 learnt the sign from its own moves instead, and
+// Patola's arrow presses during them taught it the wrong one twice. And it
+// must step aside while he looks up or down himself: the keys bound to
+// INPUT_STATE_FP_LOOK_UP/DOWN (the arrows by default).
+struct FpLook {
+    bool have_invert = false, invert = false;
+    bool have_sens = false;
+    float sens = 0.5f;          // take 335's gain was measured at 0.50
+    int keys[8] = {};           // SDL scancodes of the keyboard look keys
+    int nkeys = 0;
+    int unmapped = 0;           // keyboard look bindings with a key not in the table
+};
+
+// SDL scancode for an X4 key name (INPUT_KEYCODE_ stripped, modifier suffixes
+// too), or -1. Letters, digits, arrows, the keypad, the page keys and F1-F12:
+// what a look binding plausibly uses.
+inline int sdl_scancode_of_x4_key(std::string k) {
+    for (const char *suf : {"_SHIFT_CONTROL", "_CONTROL", "_SHIFT", "_ALT"}) {
+        const size_t n = strlen(suf);
+        if (k.size() > n && k.compare(k.size() - n, n, suf) == 0) {
+            k.erase(k.size() - n);
+            break;
+        }
+    }
+    if (k.size() == 1 && k[0] >= 'A' && k[0] <= 'Z')
+        return 4 + (k[0] - 'A');
+    if (k.size() == 1 && k[0] >= '1' && k[0] <= '9')
+        return 30 + (k[0] - '1');
+    if (k == "0")
+        return 39;
+    struct Named {
+        const char *name;
+        int sc;
+    };
+    static const Named named[] = {
+        {"UP", 82},     {"DOWN", 81},   {"LEFT", 80},     {"RIGHT", 79},
+        {"PRIOR", 75},  {"NEXT", 78},   {"HOME", 74},     {"END", 77},
+        {"INSERT", 73}, {"DELETE", 76}, {"NUMPAD0", 98},  {"SPACE", 44},
+    };
+    for (const Named &n : named)
+        if (k == n.name)
+            return n.sc;
+    if (k.size() == 7 && k.compare(0, 6, "NUMPAD") == 0 && k[6] >= '1' && k[6] <= '9')
+        return 89 + (k[6] - '1');
+    if (k.size() >= 2 && k[0] == 'F' && isdigit((unsigned char)k[1])) {
+        const int f = atoi(k.c_str() + 1);
+        if (f >= 1 && f <= 12)
+            return 58 + (f - 1);
+    }
+    return -1;
+}
+
+// The value of attribute `name` inside the tag [tag, end), or "".
+inline std::string xml_attr(const std::string &xml, size_t tag, size_t end, const char *name) {
+    const std::string key = std::string(" ") + name + "=\"";
+    const size_t a = xml.find(key, tag);
+    if (a == std::string::npos || a >= end)
+        return "";
+    const size_t v = a + key.size();
+    const size_t q = xml.find('"', v);
+    if (q == std::string::npos || q > end)
+        return "";
+    return xml.substr(v, q - v);
+}
+
+inline FpLook read_fp_look(const std::string &xml) {
+    FpLook f;
+    size_t pos = 0;
+    while ((pos = xml.find('<', pos)) != std::string::npos) {
+        const size_t end = xml.find('>', pos);
+        if (end == std::string::npos)
+            break;
+        if (xml.compare(pos, 7, "<param ") == 0) {
+            const std::string name = xml_attr(xml, pos, end, "name");
+            const std::string val = xml_attr(xml, pos, end, "value");
+            if (name == "invert_fp_mouse_pitch" && !val.empty()) {
+                f.have_invert = true;
+                f.invert = val == "true" || val == "1";
+            } else if (name == "sensitivity_fp_mouse_pitch" && !val.empty()) {
+                const float v = (float)atof(val.c_str());
+                if (v > 0.f && v < 100.f) {
+                    f.have_sens = true;
+                    f.sens = v;
+                }
+            }
+        } else if (xml.compare(pos, 7, "<state ") == 0) {
+            const std::string id = xml_attr(xml, pos, end, "id");
+            if ((id == "INPUT_STATE_FP_LOOK_UP" || id == "INPUT_STATE_FP_LOOK_DOWN") &&
+                xml_attr(xml, pos, end, "source") == "INPUT_SOURCE_KEYBOARD") {
+                const std::string code = xml_attr(xml, pos, end, "code");
+                const int sc = code.compare(0, 14, "INPUT_KEYCODE_") == 0
+                                   ? sdl_scancode_of_x4_key(code.substr(14))
+                                   : -1;
+                if (sc < 0) {
+                    f.unmapped++;
+                } else {
+                    bool dup = false;
+                    for (int i = 0; i < f.nkeys; i++)
+                        dup = dup || f.keys[i] == sc;
+                    if (!dup && f.nkeys < 8)
+                        f.keys[f.nkeys++] = sc;
+                }
+            }
+        }
+        pos = end + 1;
+    }
+    return f;
+}
+
 } // namespace x4vr

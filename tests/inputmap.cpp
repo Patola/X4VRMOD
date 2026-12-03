@@ -19,6 +19,7 @@
 //      channel we feed; rebinding them off the mouse axes would cut it.
 //
 // The fixture below is the shape of the real file, aliases and all.
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -149,6 +150,40 @@ int main() {
               "the profile does not match the interposer's own test");
     }
 
+    // ---- on foot: what turns the body's pitch -------------------------------
+    {
+        const std::string xml =
+            "<inputmap version=\"196\">\n"
+            "  <param name=\"invert_fp_mouse_yaw\" value=\"true\"/>\n"
+            "  <param name=\"invert_fp_mouse_pitch\" value=\"false\"/>\n"
+            "  <param name=\"sensitivity_fp_pitch\" value=\"0.90\"/>\n"
+            "  <param name=\"sensitivity_fp_mouse_pitch\" value=\"0.50\"/>\n"
+            "  <state id=\"INPUT_STATE_FP_LOOK_UP\" source=\"INPUT_SOURCE_KEYBOARD\" code=\"INPUT_KEYCODE_UP\"/>\n"
+            "  <state id=\"INPUT_STATE_FP_LOOK_DOWN\" source=\"INPUT_SOURCE_KEYBOARD\" code=\"INPUT_KEYCODE_DOWN\"/>\n"
+            "  <state id=\"INPUT_STATE_FP_LOOK_UP\" source=\"INPUT_SOURCE_JOYBUTTONS\" code=\"INPUT_XBUTTON_DPAD_UP\"/>\n"
+            "  <state id=\"INPUT_STATE_STEER_UP\" source=\"INPUT_SOURCE_KEYBOARD\" code=\"INPUT_KEYCODE_W\"/>\n"
+            "</inputmap>\n";
+        const x4vr::FpLook f = x4vr::read_fp_look(xml);
+        check(f.have_invert && !f.invert, "fp look: invert_fp_mouse_pitch false read (not the yaw's true)");
+        check(f.have_sens && std::fabs(f.sens - 0.5f) < 1e-6f,
+              "fp look: sensitivity_fp_mouse_pitch 0.50 read (not sensitivity_fp_pitch)");
+        check(f.nkeys == 2 && f.keys[0] == 82 && f.keys[1] == 81 && f.unmapped == 0,
+              "fp look: the keyboard look keys are UP and DOWN (82, 81); the pad's and "
+              "steering's are not");
+        std::string inv = xml;
+        inv.replace(inv.find("pitch\" value=\"false"), 20, "pitch\" value=\"true\"");
+        check(x4vr::read_fp_look(inv).invert, "fp look: inverted read");
+        const x4vr::FpLook none = x4vr::read_fp_look("<inputmap/>");
+        check(!none.have_invert && !none.have_sens && none.nkeys == 0,
+              "fp look: a file without them says so (the caller falls back)");
+        check(x4vr::sdl_scancode_of_x4_key("I_SHIFT") == 12 &&
+                  x4vr::sdl_scancode_of_x4_key("NUMPAD8") == 96 &&
+                  x4vr::sdl_scancode_of_x4_key("F5") == 62 &&
+                  x4vr::sdl_scancode_of_x4_key("PRIOR") == 75 &&
+                  x4vr::sdl_scancode_of_x4_key("0") == 39 &&
+                  x4vr::sdl_scancode_of_x4_key("LBRACKET") == -1,
+              "fp look: key names to SDL scancodes (modifiers dropped; unknown is -1)");
+    }
     printf(g_fail ? "\n%d case(s) FAILED\n" : "\nall cases passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
