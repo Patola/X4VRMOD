@@ -1589,7 +1589,7 @@ Patola: no issues, all six checks done.
 X4VR_TAKE=508 X4VR_LOG=/tmp/x4vr-take508.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
 
-**Take 509 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** knob cleanup batch 2,
+**Take 509 (desktop: Steam Frame through SteamVR), 2816, no upscaler (2026-12-04):** knob cleanup batch 2,
 the cursor and the HUD (1090e42's code, built as `953b337-dirty`; also the first take of 953b337, the three
 render experiments gone): their shipping behaviour fixed, the injector saying so beside its run line. The
 HUD-mouse and targeting patches in at start; steering line A drawn in 7824 frames over 8 mouse-steering
@@ -1603,7 +1603,7 @@ re-scored, PASS. Patola: no issues. Batch 2 complete.
 X4VR_TAKE=509 X4VR_LOG=/tmp/x4vr-take509.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
 
-**Take 510 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** knob cleanup batch 3,
+**Take 510 (desktop: Steam Frame through SteamVR), 2816, no upscaler (2026-12-04):** knob cleanup batch 3,
 the tuning numbers as constants (d17bda5's code, built as `c2df6b4-dirty`). The shadow fit asked and
 patched at 0.663 with no variable; head-look's limits derived as 180/75 from the extension; the lean, the
 menus after a recentre and walking as before. Scored one FAIL by a scorer assumption (fog cards: a few
@@ -1612,4 +1612,16 @@ re-scored, PASS. Patola: no issues.
 
 ```
 X4VR_TAKE=510 X4VR_LOG=/tmp/x4vr-take510.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
+
+**Take 511 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** #70's two shadow
+experiments gone and the relocation table regenerated against GOG (a922f4a's code, built as
+`cf094c9-dirty`), on Steam's hotfix build 27093066: "45 block(s) found, 0 not" (49 before), and every patch
+in (head-look on foot and in the external views, the HUD mouse, the targeting, the shadow fit, the loading
+art) with the steering and menu sites matching. Through fog on purpose: 18017 marches of our clouds, 7.1
+million draws of X4's nebula cards removed. No FAIL. PASS; Patola: no issues. Takes 509 and 510 ran on
+SteamVR and 511 on WiVRn, so the cleanup's last steps were played on both runtimes.
+
+```
+X4VR_TAKE=511 X4VR_LOG=/tmp/x4vr-take511.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
