@@ -193,18 +193,6 @@
 #                         none, the layer says NO SESSION THIS RUN and X4
 #                         continues flat; score_run.py fails the run, X4 does
 #                         not. Read it in the "vr summary (final):" line.
-#   X4VR_MASK_TONEMAP=1   mask the tonemap resolve (rp #40/#52 -> #103) so it
-#                         renders into both array layers. Keyed on the SRGB
-#                         attachment format, which is what separates the
-#                         tonemap from the UNORM blit chain that follows it.
-#                         Masking is now a separate question from shearing:
-#                         this pass draws a fullscreen triangle, so it must
-#                         NOT get K, and it still needs both layers.
-#                         Alone this changes nothing on screen -- the chain
-#                         reading #103 is still mono. What it does change is
-#                         that #103 starts appearing in X4VR_MV_PROBE, where
-#                         it should read IDENTICAL: the same picture drawn
-#                         twice, which is correct until the shader is patched.
 #   X4VR_BINDLESS_SURVEY=1
 #                         measure X4's bindless descriptor table. Changes no
 #                         behaviour; prints, at first present and at exit:
@@ -328,15 +316,6 @@
 #                         through X4VR_LOG.
 #   X4VR_NO_LAYER=1       skip the Vulkan layer
 #   X4VR_NO_INJECT=1      skip the LD_PRELOAD injector
-#   X4VR_MASK_LDR=1       mask EVERY pass whose colour attachments are all LDR,
-#                         instead of only the ones subpass_is_present() guesses
-#                         are the composite. Take forty-three found 8 all-LDR
-#                         passes masked by no rule at all, and the scene reached
-#                         the screen through them -- right eye HUD-only, 3D
-#                         black. It also found the guess is scene-dependent (3
-#                         candidates in take 33, 6 in take 43), which is why a
-#                         working configuration could not be restored from its
-#                         knobs. This rule does not depend on the scene.
 #   X4VR_WINDOWS_FULLSCREEN=1
 #                         gamescope --force-windows-fullscreen: make X4's X11
 #                         window the size of the nested display instead of the

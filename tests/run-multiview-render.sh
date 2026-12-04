@@ -281,9 +281,8 @@ ann_case "real content is not called uniform" uniform content \
 # anything here: take 71 made every colour-with-no-depth subpass per-eye
 # unconditionally, which subsumes it. On real X4 the SRGB resolve is
 # `rp #55.0: 1 colour [76H] no-depth -> MONO (fullscreen post)
-# +MASKED(fullscreen)` -- so X4VR_MASK_TONEMAP does not decide that pass in the
-# game either. The carve-out is tested where it is still the deciding rule, in
-# the probe cases below, which have depth.
+# +MASKED(fullscreen)`. The SRGB carve-out itself (X4VR_MASK_TONEMAP) went in
+# the knob cleanup of 2026-12-04, never having shipped.
 mask_case() {
     local label="$1" want="$2"; shift 2
     local out cls fb
@@ -335,11 +334,9 @@ mask_case() {
 # detecting a regression; they were describing a layer that no longer exists.
 #
 # What is actually worth asserting about rp #1 is the take-71 rule itself, and
-# that it is *unconditional* -- the knobs must not move it.
-mask_case "fullscreen pass masks, SRGB+knob"  masked "X4VR_TEST_OUT_SRGB=1" "X4VR_MASK_TONEMAP=1"
-mask_case "...and without the knob"           masked "X4VR_TEST_OUT_SRGB=1"
-mask_case "...and for UNORM LDR"              masked "X4VR_MASK_TONEMAP=1"
-mask_case "...and by default: no knob undoes it" masked
+# that it is *unconditional*.
+mask_case "fullscreen pass masks, SRGB"       masked "X4VR_TEST_OUT_SRGB=1"
+mask_case "...and UNORM LDR, by default"      masked
 
 
 # The rest of the predicate matrix, which the rendered passes cannot reach.
@@ -476,7 +473,7 @@ frag_case() {
     local label="$1" want1="$2" wantd="$3" shader="$4" arr="$5"; shift 5
     local out g1 gd
     out=$(env "$@" X4VR_LOG= X4VR_MV=1 X4VR_TEST_OUT_SRGB=1 \
-        X4VR_MASK_TONEMAP=1 "X4VR_TEST_ARRAY_SAMPLER=$arr" \
+        "X4VR_TEST_ARRAY_SAMPLER=$arr" \
         "VK_ADD_LAYER_PATH=$BUILD/layer" \
         "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
         "$BIN" "${CASE_VS:-$VS}" "$FS" "$shader" 2>&1)
@@ -2072,7 +2069,7 @@ mirror_case() {
     local label="$1" want1="$2" wantd="$3" mask="$4" shader="$5"; shift 5
     local out g1 gd
     out=$(env "$@" X4VR_LOG= X4VR_MV=1 "X4VR_MV_MASK=$mask" X4VR_TEST_OUT_SRGB=1 \
-        X4VR_MASK_TONEMAP=1 X4VR_BINDLESS_MIRROR=1 X4VR_MIRROR_OFFSET=4 \
+        X4VR_BINDLESS_MIRROR=1 X4VR_MIRROR_OFFSET=4 \
         "VK_ADD_LAYER_PATH=$BUILD/layer" \
         "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
         "$BIN" "${CASE_VS:-$VS}" "$FS" "$shader" 2>&1)
@@ -2145,7 +2142,7 @@ mirror_case "unsheared twin keeps the frag patch" 1 1 2 \
 # twin by some accident of aliasing. Four written descriptors, four twins, all
 # four substituted to layer 1, nothing skipped.
 mirror_stat=$(env X4VR_LOG= X4VR_MV=1 X4VR_MV_MASK=2 X4VR_TEST_OUT_SRGB=1 \
-    X4VR_MASK_TONEMAP=1 X4VR_BINDLESS_MIRROR=1 X4VR_MIRROR_OFFSET=4 \
+    X4VR_BINDLESS_MIRROR=1 X4VR_MIRROR_OFFSET=4 \
     "VK_ADD_LAYER_PATH=$BUILD/layer" \
     "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
     "$BIN" "$VS" "$FS" "$BUILD/tests/sample_twin.frag.spv" 2>&1 |
@@ -2269,53 +2266,13 @@ fi
 inv_case "instance surface extensions are listed" \
     "wsi: instance enables VK_KHR_surface"
 
-# X4VR_MASK_LDR must mask on "every colour attachment is LDR" and nothing else.
-#
-# Take forty-three: 8 all-LDR/UI passes were masked by no rule while 6 were
-# masked as present candidates, and the scene reached the screen through some
-# of the eight. The two guards that matter are that the knob fires here (this
-# suite builds an LDR pass) and that it never touches an HDR pass -- a
-# backwards predicate would mask the world and cost a stereo frame its second
-# eye without any log line saying so.
-ldr_on=$(env "VK_ADD_LAYER_PATH=$BUILD/layer" \
-    "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
-    X4VR_LOG= X4VR_MV=1 X4VR_MV_MASK=3 X4VR_MV_INVENTORY=1 X4VR_MASK_LDR=1 \
-    "$BIN" "$VS" "$FS" "$SF" 2>&1 | grep -c '+MASKED(ldr)')
-ldr_off=$(env "VK_ADD_LAYER_PATH=$BUILD/layer" \
-    "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
-    X4VR_LOG= X4VR_MV=1 X4VR_MV_MASK=3 X4VR_MV_INVENTORY=1 \
-    "$BIN" "$VS" "$FS" "$SF" 2>&1 | grep -c '+MASKED(ldr)')
-if [[ "$ldr_on" -ge 1 && "$ldr_off" -eq 0 ]]; then
-    printf 'ok   %-38s %s\n' "MASK_LDR masks all-LDR passes" \
-        "$ldr_on on, $ldr_off off"
-else
-    printf 'FAIL %-38s want >=1 on and 0 off, got %s / %s\n' \
-        "MASK_LDR masks all-LDR passes" "$ldr_on" "$ldr_off"
-    fails=$((fails + 1))
-fi
-
-# The negative side, and the one that would cost a run: an HDR colour target
-# must never be masked by this rule, whatever else is on.
-hdr_masked=$(env "VK_ADD_LAYER_PATH=$BUILD/layer" \
-    "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
-    X4VR_LOG= X4VR_MV=1 X4VR_MV_MASK=3 X4VR_MV_INVENTORY=1 X4VR_MASK_LDR=1 \
-    "$BIN" "$VS" "$FS" "$SF" 2>&1 |
-    grep '+MASKED(ldr)' | grep -c 'H\]')
-if [[ "$hdr_masked" -eq 0 ]]; then
-    printf 'ok   %-38s %s\n' "...and never an HDR pass" "0 HDR passes masked"
-else
-    printf 'FAIL %-38s %s HDR pass(es) masked by the LDR rule\n' \
-        "...and never an HDR pass" "$hdr_masked"
-    fails=$((fails + 1))
-fi
-
 # Every masked pass names the rule that masked it. "+MASKED(?)" means some
-# path set per_eye without any of the three predicates claiming it, which is
-# how a fourth rule would arrive unnoticed.
+# path set per_eye without any of the rules claiming it, which is how a new
+# rule would arrive unnoticed.
 if ! env "VK_ADD_LAYER_PATH=$BUILD/layer" \
     "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
-    X4VR_LOG= X4VR_MV=1 X4VR_MV_MASK=3 X4VR_MV_INVENTORY=1 X4VR_MASK_LDR=1 \
-    X4VR_MASK_PRESENT=1 X4VR_MASK_TONEMAP=1 \
+    X4VR_LOG= X4VR_MV=1 X4VR_MV_MASK=3 X4VR_MV_INVENTORY=1 \
+    X4VR_MASK_PRESENT=1 \
     "$BIN" "$VS" "$FS" "$SF" 2>&1 | grep -q '+MASKED(?)'; then
     printf 'ok   %-38s %s\n' "every mask names its rule" "no +MASKED(?)"
 else

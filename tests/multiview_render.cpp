@@ -1099,14 +1099,14 @@ int main(int argc, char **argv) {
     // validation error rather than a wrong number. So the readback below stops
     // at layer 0 unless the pass replicates.
     //
-    // The condition restates the layer's own rule -- an SRGB single-attachment
-    // pass, with the knob on -- and that duplication is deliberate. If the two
-    // ever disagree this copy starts touching an untransitioned layer and
+    // The condition restates the layer's own rule, and that duplication is
+    // deliberate: this pass is colour with no depth, per-eye since take 71
+    // whatever the switches say. The SRGB output is the one read in both
+    // layers (X4VR_MASK_TONEMAP chose that until it went, 2026-12-04). If the
+    // two ever disagree this copy starts touching an untransitioned layer and
     // validation names it, which beats silently reading undefined memory and
     // reporting it as a result.
-    const char *mask_env = getenv("X4VR_MASK_TONEMAP");
-    const bool out_masked =
-        out_srgb && mask_env && *mask_env && *mask_env != '0';
+    const bool out_masked = out_srgb;
     const VkDeviceSize OBYTES = (VkDeviceSize)W * H * 4;
     VkImageCreateInfo oci = imgci;
     oci.format = OFMT;

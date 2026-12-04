@@ -1355,9 +1355,8 @@ std::unordered_set<VkRenderPass> &g_masked_passes =
 // These were called "the tonemap" until their shaders were read, and they are
 // not one. Six different pipelines draw through rp #40: one fullscreen textured
 // quad and several with full vertex attributes, i.e. UI geometry. #103 is the
-// LDR *composition* target, not a tonemap output. X4VR_MASK_TONEMAP keeps its
-// name because the tagged runs and the doc's launch command use it, but the
-// name is a misnomer -- see docs/frame-analysis.md.
+// LDR *composition* target, not a tonemap output (X4VR_MASK_TONEMAP, gone
+// since 2026-12-04, carried the misnomer -- see docs/frame-analysis.md).
 std::unordered_set<VkRenderPass> &g_srgb_resolve_passes =
     x4vr::immortal<std::unordered_set<VkRenderPass>>();
 
@@ -3286,11 +3285,9 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdBindDescriptorSets(
     // geometry (established from the renderdoc capture: the range-1792 UBO
     // is bound at set 1 in 84% of the G-buffer pass's draws). Crediting any
     // set index made an auxiliary/UI view win the frame, which is why
-    // patching it had no visible effect.
-    static const uint32_t view_set = [] {
-        const char *e = getenv("X4VR_VIEW_SET");
-        return e ? (uint32_t)atoi(e) : 1u;
-    }();
+    // patching it had no visible effect. (X4VR_VIEW_SET, an override of the
+    // index, went in the knob cleanup of 2026-12-04.)
+    constexpr uint32_t view_set = 1u;
     std::lock_guard<std::mutex> lock(g_track.mu);
     // Task #56: the object block, at a DIFFERENT set index and a different
     // range. Gated on the instrument, because this hook runs per draw and the
@@ -3422,17 +3419,10 @@ const bool g_mv_inventory = [] {
 }();
 uint32_t g_rp_serial = 0;
 
-// Mask the tonemap resolve so it renders into both layers of #103.
-//
-// Off by default: it is the first change that makes a pass outside the HDR
-// domain replicate, and it costs a second full-resolution fullscreen pass. On
-// its own it changes nothing visible -- the chain that reads #103 is still
-// mono -- so the knob exists to make the step measurable in isolation rather
-// than to be left on.
-const bool g_mask_tonemap = [] {
-    const char *e = getenv("X4VR_MASK_TONEMAP");
-    return e && *e && *e != '0';
-}();
+// (X4VR_MASK_TONEMAP, masking the tonemap resolve, and X4VR_MASK_LDR, masking
+// every all-LDR pass, were experiments of takes 33-43, never shipped; they went
+// in the knob cleanup of 2026-12-04. Since take 71 a fullscreen colour pass is
+// per-eye by its own rule.)
 
 // Mask the composite -- the pass that draws the finished frame into the image
 // that gets presented -- so it renders both eyes into the two layers of the SBS
@@ -3445,28 +3435,6 @@ const bool g_mask_tonemap = [] {
 // separate claims, deliberately, so a run cannot report a stereo frame it has
 // not earned.
 
-// Mask every all-LDR pass, not just the ones a heuristic calls "the present".
-//
-// Take forty-three localised the black right eye: the world images carry a
-// real second eye (#97/#98 DIFFER), and the present targets have a full layer
-// 0 against a layer 1 holding 0.5%-30% of it -- the HUD and little else. The
-// inventory says why: 8 all-LDR/UI passes masked nothing while 6 were masked
-// as present candidates. The scene reaches the screen through some of the
-// eight.
-//
-// Worse than the miss is its instability. subpass_is_present() matches on the
-// shape of whatever passes the current scene builds, so the same command
-// produced 3 candidates in take thirty-three and 6 in take forty-three. A
-// configuration that depends on the scene is not a configuration, and it is
-// why the working state could not be restored from its knobs.
-//
-// This masks on the property that actually matters -- every colour attachment
-// is LDR, so the pass is somewhere on the post/UI path to the screen -- and
-// stops caring which one is the composite.
-const bool g_mask_ldr = [] {
-    const char *e = getenv("X4VR_MASK_LDR");
-    return e && *e && *e != '0';
-}();
 
 const bool g_mask_present = [] {
     const char *e = getenv("X4VR_MASK_PRESENT");
@@ -3678,16 +3646,6 @@ bool subpass_is_present(const CreateInfo *ci, const Subpass &sp) {
     return is_ldr_format(ci->pAttachments[a].format);
 }
 
-template <typename CreateInfo, typename Subpass>
-bool subpass_is_srgb_resolve(const CreateInfo *ci, const Subpass &sp) {
-    if (sp.colorAttachmentCount != 1)
-        return false;
-    const uint32_t a = sp.pColorAttachments[0].attachment;
-    if (a == VK_ATTACHMENT_UNUSED || a >= ci->attachmentCount)
-        return false;
-    return is_srgb_ldr_format(ci->pAttachments[a].format);
-}
-
 // Does this subpass render into both eyes? Kept per-subpass so the inventory
 // log can report the shear and mask verdicts separately -- a pass that reads
 // MONO but is masked anyway is precisely the state that would be misread if
@@ -3706,9 +3664,7 @@ std::vector<bool> classify_per_eye(const CreateInfo *ci) {
                      // having colour so depth-only shadow passes stay shared.
                      (ci->pSubpasses[i].colorAttachmentCount > 0 &&
                       !subpass_has_depth(ci, ci->pSubpasses[i])) ||
-                     (g_mask_tonemap && subpass_is_srgb_resolve(ci, ci->pSubpasses[i])) ||
-                     (g_mask_present && subpass_is_present(ci, ci->pSubpasses[i])) ||
-                     (g_mask_ldr && subpass_is_all_ldr(ci, ci->pSubpasses[i]));
+                     (g_mask_present && subpass_is_present(ci, ci->pSubpasses[i]));
     return per_eye;
 }
 
@@ -3863,12 +3819,8 @@ void record_render_pass(const CreateInfo *ci, VkRenderPass rp) {
             if (unsheared[i] && per_eye[i]) {
                 if (sp.colorAttachmentCount > 0 && !subpass_has_depth(ci, sp))
                     rule = " +MASKED(fullscreen)";
-                else if (g_mask_tonemap && subpass_is_srgb_resolve(ci, sp))
-                    rule = " +MASKED(tonemap)";
                 else if (g_mask_present && subpass_is_present(ci, sp))
                     rule = " +MASKED(present)";
-                else if (g_mask_ldr && subpass_is_all_ldr(ci, sp))
-                    rule = " +MASKED(ldr)";
                 else
                     rule = " +MASKED(?)";
             }
