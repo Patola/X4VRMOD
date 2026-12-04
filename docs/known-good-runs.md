@@ -1563,3 +1563,16 @@ it came back level every time, the arrow keys and conversations combined. Take 5
 ```
 X4VR_TAKE=506 X4VR_LOG=/tmp/x4vr-take506.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 507 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** knob cleanup batch 2,
+head-look (391d5ca's code, built as `7965161-dirty`): the camera write is the only path, the mouse-look
+servo gone. The injector said so once ("headlook: armed — the camera write is head-look's only path"),
+and nothing of the old path ran (MOUSELOOK pressed 0 times, no synthetic key). 43271 writes, none failed;
+the head to 169.9 deg of yaw and 69.2 of pitch; the map and menus centred; ten external-view periods;
+five conversations on foot, each levelled; a save and a load. No FAIL, verdicts as takes 504 and 506.
+Not exercised: X4's right-click menu in the cockpit (all nine right-clicks were in the map), whose hold
+lost only an always-true condition. PASS; Patola: no issues.
+
+```
+X4VR_TAKE=507 X4VR_LOG=/tmp/x4vr-take507.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
