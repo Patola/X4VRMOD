@@ -1576,3 +1576,15 @@ lost only an always-true condition. PASS; Patola: no issues.
 ```
 X4VR_TAKE=507 X4VR_LOG=/tmp/x4vr-take507.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 508 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** knob cleanup batch 2,
+stereo and shaders (b7e8096's code, built as `b08d15c-dirty`): the fixes' switches and the A/Bs gone. Roll
+stereo on with no switch: the head to 40.8 deg of roll, published in full, its sign right in 8 of 8 tilted
+samples, 20 of 20 mvp-route modules turning with it. Lights, suns, shadows and the HUD as before; X4's
+right-click menu in the cockpit followed and head-look held (take 507's gap closed); the external views; a
+load. The copy ring and sync stood aside (this GPU shares X4's queue). No FAIL, verdicts as take 507. PASS;
+Patola: no issues, all six checks done.
+
+```
+X4VR_TAKE=508 X4VR_LOG=/tmp/x4vr-take508.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
