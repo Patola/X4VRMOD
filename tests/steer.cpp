@@ -67,23 +67,8 @@ struct Elf {
 int main() {
     using namespace x4vr::steer;
 
-    // ---- the knob ---------------------------------------------------------
-    check(mode_from_env(nullptr) == kOff && mode_from_env("") == kOff &&
-              mode_from_env("0") == kOff && mode_from_env("off") == kOff,
-          "X4VR_STEER unset/empty/0/off -> X4's own line (every take before 331)");
-    {
-        // B was removed after take 339 (Patola): a b line gets A, and says so.
-        bool b1 = false, b2 = false, b3 = false, a1 = true;
-        check(mode_from_env("b", &b1) == kNose && mode_from_env("B", &b2) == kNose &&
-                  mode_from_env("gaze", &b3) == kNose && b1 && b2 && b3 &&
-                  mode_from_env("a", &a1) == kNose && !a1,
-              "b / B / gaze -> A, flagged as a request for the removed B");
-    }
-    check(mode_from_env("a") == kNose && mode_from_env("A") == kNose &&
-              mode_from_env("nose") == kNose,
-          "a / A / nose -> A");
-    check(mode_from_env("1") == kOff,
-          "an unknown value is OFF, not a guess");
+    check(std::strcmp(mode_name(kNose), mode_name(kOff)) != 0,
+          "A and off have their own names (the log's 'starting in')");
 
     // ---- X4's condition, as read from 0xa45cb0 -----------------------------
     {

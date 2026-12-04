@@ -552,8 +552,9 @@ struct FootMenu {
 
     // `off_seat`: out of the pilot seat at all; `foot`: on foot with
     // head-look's write ours this tick (false while the HUD is down).
-    // `ab`: alternate per opening, odd openings canvas (arm A), even raw.
-    Event step(bool off_seat, bool foot, bool rel, double t, bool ab) {
+    // Every opening is drawn through the UI canvas (arm A); X4VR_CURSOR_FOOT_AB
+    // alternated it with the raw pointer until the knob cleanup of 2026-12-04.
+    Event step(bool off_seat, bool foot, bool rel, double t) {
         if (!off_seat || (foot && rel))
             interrupted = false;  // sat down, or X4 has the pointer again
         if (open && !foot && off_seat)
@@ -580,7 +581,7 @@ struct FootMenu {
         openings++;
         resumed = waiting_resume;
         interrupted = false;
-        canvas = !ab || (openings % 2) == 1;
+        canvas = true;
         return kOpened;
     }
     bool draw_canvas() const { return open && canvas; }

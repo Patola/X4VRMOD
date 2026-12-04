@@ -47,24 +47,9 @@ inline const char *mode_name(uint32_t m) {
                       : "off (X4's own line)";
 }
 
-// X4VR_STEER: unset, empty, "0" or "off" -> kOff (X4's own line, every take
-// before 331); "a"/"nose" -> kNose. "b"/"gaze" -> kNose too: B is removed,
-// and a replayed take-331 line gets the target that remains rather than
-// X4's own line. `*was_b` says so, for the caller's log.
-inline Mode mode_from_env(const char *e, bool *was_b = nullptr) {
-    if (was_b)
-        *was_b = false;
-    if (!e || !*e)
-        return kOff;
-    if (!strcmp(e, "b") || !strcmp(e, "B") || !strcmp(e, "gaze")) {
-        if (was_b)
-            *was_b = true;
-        return kNose;
-    }
-    if (!strcmp(e, "a") || !strcmp(e, "A") || !strcmp(e, "nose"))
-        return kNose;
-    return kOff;
-}
+// kOff is X4's own line: before the injector has verified X4's code, or
+// when it refused. A (kNose) is always asked since the knob cleanup of
+// 2026-12-04, which removed X4VR_STEER and its parser.
 
 // ---- when X4 would show its line -------------------------------------------
 //

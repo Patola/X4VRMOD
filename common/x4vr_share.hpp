@@ -198,8 +198,8 @@ struct Shared {
     // on X4's main thread each tick. `steer_line`: 1 while X4 would show its
     // own steering line, its option aside -- the bytes
     // ShouldShowMouseSteeringHelperLine reads, with the cockpit view and the
-    // HUD up. `steer_mode`: steer::Mode, kOff unless X4VR_STEER asked for the
-    // overlay; the apostrophe key flips it between A and B.
+    // HUD up. `steer_mode`: steer::Mode, A once the injector has verified
+    // X4's code, kOff before that or after a refusal.
     std::atomic<uint32_t> steer_line{0};
     std::atomic<uint32_t> steer_mode{0};
 

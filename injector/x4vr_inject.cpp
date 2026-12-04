@@ -927,6 +927,12 @@ void log_startup_env() {
             run += x4vr::sh_quote_assignment(*e);
         }
     X4VR_LOG("env: run =%s ./launch/x4vr-launch.sh", run.c_str());
+    // The scorer reads this as the run asking for them: their variables
+    // (X4VR_CURSOR, X4VR_CURSOR_CANVAS, X4VR_HUD_MOUSE, X4VR_STEER,
+    // X4VR_STEER_PICK) no longer appear in the line above.
+    X4VR_LOG("env: always on since the knob cleanup of 2026-12-04: the drawn "
+             "cursor, its canvas in menus (auto), the HUD mouse, steering line "
+             "A and its targeting");
     {
         const char *dflt = getenv("X4VR_DEFAULTED");
         size_t n = 0;
@@ -1654,17 +1660,12 @@ void publish_cursor_image(const CapturedCursor &c) {
 // docs/known-good-runs.md.
 bool hide_cursor_wanted() {
     const char *why = nullptr;
-    if (!x4vr::env_on("X4VR_HIDE_CURSOR", true))
-        why = "X4VR_HIDE_CURSOR=0";
-    else if (x4vr::env_on("X4VR_NO_LAYER", false))
+    // (X4VR_HIDE_CURSOR=0, X4VR_SBS_SPLIT=0 and X4VR_CURSOR=0 also left it
+    // alone until the knob cleanup of 2026-12-04.)
+    if (x4vr::env_on("X4VR_NO_LAYER", false))
         why = "X4VR_NO_LAYER=1 — nothing is loaded that could draw one";
     else if (!x4vr::env_on("X4VR_SBS", false))
         why = "no side-by-side composite (X4VR_SBS is off)";
-    else if (!x4vr::env_on("X4VR_SBS_SPLIT", true))
-        why = "X4VR_SBS_SPLIT=0 — X4 renders full width, so there is no eye "
-              "image to draw into";
-    else if (!x4vr::env_on("X4VR_CURSOR", true))
-        why = "X4VR_CURSOR=0 — the overlay is off";
     if (!why)
         return true;
     // Every one of these reads a variable the *layer* reads too, through the
@@ -4308,7 +4309,7 @@ static void csmfit_tick() {
     }
 }
 
-// ------------------------------------------------ X4VR_CURSOR_CANVAS=auto
+// ------------------------------------------------ the cursor's canvas, auto
 //
 // Take 326's map: the right-click menu closed within seconds and "Start
 // Guidance to Position" would not highlight under the cursor. The recording
@@ -4318,14 +4319,8 @@ static void csmfit_tick() {
 // cursor must be drawn through that map there; take 314 found the opposite in
 // flight (X4 picks the world at the raw pointer), and every take since 315
 // drew raw everywhere. `auto` draws through the canvas only while X4 reports a
-// full-screen menu.
-static bool cursor_canvas_auto() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_CURSOR_CANVAS");
-        return e && !strcmp(e, "auto");
-    }();
-    return on;
-}
+// full-screen menu -- the only mode since the knob cleanup of 2026-12-04
+// (X4VR_CURSOR_CANVAS chose it).
 
 // `bool IsFullscreenMenuDisplayed(bool anymenu, const char* menuname);` is
 // declared in X4's own Lua cdefs (ego_helptext/helptext.lua). With anymenu
@@ -4339,8 +4334,6 @@ static bool headlook_external_asked(); // X4VR_HEADLOOK_EXTERNAL, below
 // tells the Pause key from the ESC menu (x4_view, take 383). The flags are
 // defined with x4_view.
 static void fullscreen_menu_tick() {
-    if (!cursor_canvas_auto() && !headlook_external_asked())
-        return;
     using Fn = bool (*)(bool, const char *);
     // X4CALLEE-OK: IsFullscreenMenuDisplayed 0x1a42350 — X4's printf-style
     // logger, handed the global at 0x3daa780 (by stderr): reached only with
@@ -4349,7 +4342,7 @@ static void fullscreen_menu_tick() {
     static Fn fn = [] {
         Fn f = (Fn)dlsym(RTLD_DEFAULT, "IsFullscreenMenuDisplayed");
         X4VR_LOG("ui: IsFullscreenMenuDisplayed %s",
-                 f ? "resolved — X4VR_CURSOR_CANVAS=auto follows it"
+                 f ? "resolved — the cursor's canvas (auto) follows it"
                    : "NOT FOUND — the cursor stays at the raw pointer");
         return f;
     }();
@@ -4368,15 +4361,15 @@ static void fullscreen_menu_tick() {
     const uint64_t s = g_fullscreen_seq.fetch_add(1, std::memory_order_relaxed) + 1;
     if (was_up && !up)
         g_fullscreen_down_seq.store(s, std::memory_order_relaxed);
-    if (cursor_canvas_auto())
-        x4vr_shared_state()->fullscreen_menu.store(up ? 1u : 0u,
-                                                   std::memory_order_relaxed);
+    x4vr_shared_state()->fullscreen_menu.store(up ? 1u : 0u,
+                                               std::memory_order_relaxed);
 }
 
-// ------------------------------------------------ X4VR_STEER=b|a
+// ------------------------------------------------ the steering line, A
 //
-// The mouse-steering target, A/B with a live toggle (x4vr_steer.hpp; Patola,
-// after take 328). This side decides WHEN: X4's own condition for showing its
+// The mouse-steering target (x4vr_steer.hpp; Patola, after take 328): A, the
+// nose -- the only target since B went after take 339, and always on since
+// the knob cleanup of 2026-12-04 (X4VR_STEER=a chose it). This side decides WHEN: X4's own condition for showing its
 // steering line, read rather than called -- ShouldShowMouseSteeringHelperLine
 // is the option AND four bytes off the input object IsMouseSteeringActive
 // reads with no NULL check -- plus the cockpit view with the HUD up, which is
@@ -4385,15 +4378,8 @@ static void fullscreen_menu_tick() {
 // The code the predicate is read from is verified byte for byte once; a
 // different build refuses, and then X4's own line is NOT hidden either, so a
 // refusal leaves vanilla behaviour rather than no line at all.
-static x4vr::steer::Mode steer_asked_mode() {
-    static const x4vr::steer::Mode m =
-        x4vr::steer::mode_from_env(getenv("X4VR_STEER"));
-    return m;
-}
 static bool steer_sites_verified() {
     static const bool ok = [] {
-        if (steer_asked_mode() == x4vr::steer::kOff)
-            return false;
         auto rd = [](uintptr_t va, void *o, size_t n) {
             return x4_read(va, o, n);
         };
@@ -4407,16 +4393,14 @@ static bool steer_sites_verified() {
                      (void *)x4vr::steer::input_global_from_sites());
         else
             X4VR_LOG("steer: REFUSED — X4's code at %p differs from the "
-                     "analysed build; X4VR_STEER does nothing and X4's own "
+                     "analysed build; the mod draws no target and X4's own "
                      "line stays",
                      (void *)bad);
         return v;
     }();
     return ok;
 }
-static bool steer_hide_x4_line() {
-    return steer_asked_mode() != x4vr::steer::kOff && steer_sites_verified();
-}
+static bool steer_hide_x4_line() { return steer_sites_verified(); }
 
 // The mode in force. The apostrophe used to flip it between A and B; B and
 // the toggle were removed after take 339 (x4vr_steer.hpp), so the key is
@@ -4480,10 +4464,7 @@ static void steer_recentre() {
 // hover and click-select -- is given the nose's position on top of it while
 // the steering is left exactly as X4 wrote it. Patched at start like the
 // others; the shift is published each steering tick and is zero otherwise.
-static bool aimpick_asked() {
-    static const bool on = x4vr::env_on("X4VR_STEER_PICK", false);
-    return on;
-}
+// Always since the knob cleanup of 2026-12-04 (X4VR_STEER_PICK=1 asked).
 namespace {
 struct AimPatch {
     bool patched = false;
@@ -4679,18 +4660,12 @@ static void dlss_report() {
 
 static void aimpick_patch_at_start() {
     using namespace x4vr::aimpick;
-    if (!aimpick_asked())
-        return;
     auto refuse = [](const char *why) {
         X4VR_LOG("aimpick: patch REFUSED — %s. X4 targets as it always has: "
                  "at the gaze plus the pointer's offset.", why);
         X4VR_LOG("milestone: targeting at the ring REFUSED — %s. Quit and "
                  "tell me.", why);
     };
-    if (steer_asked_mode() == x4vr::steer::kOff) {
-        refuse("X4VR_STEER_PICK needs the steering ring, X4VR_STEER=a");
-        return;
-    }
     auto rd = [](uintptr_t va, void *o, size_t n) { return x4_read(va, o, n); };
     uintptr_t bad = 0;
     if (!verify_sites(rd, &bad)) {
@@ -5104,11 +5079,8 @@ static void load_recentre_tick() {
 // mouse to the steering ring (X4VR_STEER_PICK), and the 1/A scale goes into
 // X4's layer pick (0xa24b50), on its perspective branch alone. Both act
 // while the cursor is drawn raw over a canvas-mapped UI; under a canvas menu
-// cursor and UI already share the map.
-static bool uimouse_asked() {
-    static const bool on = x4vr::env_on("X4VR_HUD_MOUSE", false);
-    return on;
-}
+// cursor and UI already share the map. Always since the knob cleanup of
+// 2026-12-04 (X4VR_HUD_MOUSE=1 asked).
 namespace {
 struct UiMousePatch {
     bool patched = false;
@@ -5119,8 +5091,6 @@ x4vr::uimouse::Slot g_uimouseslot;
 
 static void uimouse_patch_at_start() {
     using namespace x4vr::uimouse;
-    if (!uimouse_asked())
-        return;
     auto refuse = [](const char *why) {
         X4VR_LOG("uimouse: patch REFUSED — %s. X4's HUD keeps answering at its "
                  "own scale, about twice as far out as it is drawn.", why);
@@ -5262,14 +5232,9 @@ static void steer_tick() {
     static bool said = false;
     if (!said) {
         said = true;
-        g_steer_mode.store(steer_asked_mode(), std::memory_order_relaxed);
-        bool was_b = false;
-        x4vr::steer::mode_from_env(getenv("X4VR_STEER"), &was_b);
-        X4VR_LOG("steer: overlay ON, starting in %s%s",
-                 x4vr::steer::mode_name(steer_asked_mode()),
-                 was_b ? " — X4VR_STEER=b asked for B, which was removed "
-                         "after take 339: A is the only target"
-                       : "");
+        g_steer_mode.store(x4vr::steer::kNose, std::memory_order_relaxed);
+        X4VR_LOG("steer: overlay ON, starting in %s",
+                 x4vr::steer::mode_name(x4vr::steer::kNose));
     }
     const bool cockpit = x4_view() == X4View::Cockpit;
     // Not called unguarded: without a decoded slot the HUD counts as down.
@@ -5418,12 +5383,10 @@ std::atomic<bool> g_on_foot{false};
 std::atomic<bool> g_off_seat{false};
 } // namespace
 
-// X4VR_CURSOR_FOOT_AB=1 — alternate the on-foot menu cursor per opening: odd
-// openings through the UI canvas (arm A), even ones raw (arm B, take 338's).
-static bool cursor_foot_ab() {
-    static const bool on = x4vr::env_on("X4VR_CURSOR_FOOT_AB", false);
-    return on;
-}
+// (X4VR_CURSOR_FOOT_AB and X4VR_CURSOR_CENTRED_AB alternated the on-foot and
+// HUD-down menu cursors with the raw pointer, takes 338-339; the canvas is
+// the only arm since the knob cleanup of 2026-12-04, as is the pointer's
+// recentring on an on-foot menu, X4VR_FOOT_MENU_RECENTRE.)
 
 // ------------------------------------------------ X4's menus, read
 //
@@ -5480,7 +5443,7 @@ static std::atomic<bool> g_menus_only_toplevel{false};
 // holds X4's camera while it is (headlook_tick, take 363).
 static std::atomic<bool> g_interact_open{false};
 static void menus_tick() {
-    if (!cursor_canvas_auto() || !menus_sites_verified())
+    if (!menus_sites_verified())
         return;
     static double last = 0.0;
     const double now = mono_seconds();
@@ -5530,19 +5493,6 @@ static void menus_tick() {
 // menus".
 constexpr float kDialogueY = 2070.0f / 2816.0f;
 
-// X4VR_FOOT_MENU_RECENTRE=0 — leave the pointer where X4 freed it when an
-// on-foot menu opens (every take before 341). On by default.
-static bool foot_menu_recentre() {
-    static const bool on = x4vr::env_on("X4VR_FOOT_MENU_RECENTRE", true);
-    return on;
-}
-
-// X4VR_CURSOR_CENTRED_AB=1 — the same for HUD-down menus off the seat (the
-// station teleporters, take 339): odd periods canvas (A), even ones raw (B).
-static bool cursor_centred_ab() {
-    static const bool on = x4vr::env_on("X4VR_CURSOR_CENTRED_AB", false);
-    return on;
-}
 
 // **On-foot menus are UI too.** Take 338: after clicking an interactable
 // with a submenu, or an NPC, *"the cursor appears off the selected sections
@@ -5554,13 +5504,11 @@ static bool cursor_centred_ab() {
 // outward. When an opening counts is x4vr::foot::FootMenu's (tests/foot.cpp).
 // Called after headlook_tick on X4's main thread.
 static void foot_menu_tick() {
-    if (!cursor_canvas_auto())
-        return;
     static x4vr::foot::FootMenu fm;
     const auto ev = fm.step(g_off_seat.load(std::memory_order_relaxed),
                             g_on_foot.load(std::memory_order_relaxed),
                             g_relative_mouse.load(std::memory_order_relaxed),
-                            mono_seconds(), cursor_foot_ab());
+                            mono_seconds());
     x4vr::Shared *sh = x4vr_shared_state();
     if (ev == x4vr::foot::FootMenu::kOpened) {
         // Where the head and the pointer were, so a report about one opening
@@ -5577,10 +5525,6 @@ static void foot_menu_tick() {
                  g_camwrite.yaw, g_camwrite.pitch,
                  sh ? sh->cursor_x.load(std::memory_order_relaxed) : -1.f,
                  sh ? sh->cursor_y.load(std::memory_order_relaxed) : -1.f);
-        if (cursor_foot_ab())
-            X4VR_LOG("milestone: on-foot menu %llu — cursor %s",
-                     (unsigned long long)fm.openings,
-                     fm.canvas ? "A (canvas)" : "B (raw)");
         // **The pointer to the centre on a fresh opening.** Take 340's video:
         // the cursor appeared "far from the menu" at every terminal, NPC and
         // the vendor, because X4 frees the pointer wherever it drifted,
@@ -5592,7 +5536,7 @@ static void foot_menu_tick() {
         // A conversation's options sit below the centre (kDialogueY); a
         // terminal's menu near it. X4's conversation state is read, so
         // which one this is decides where the pointer goes.
-        if (!fm.resumed && foot_menu_recentre()) {
+        if (!fm.resumed) {
             float px = 0.f, py = 0.f, cx = 0.f, cy = 0.f;
             bool have = false;
             const int conv = x4_conversation();
@@ -6660,22 +6604,16 @@ void headlook_tick() {
                              seated ? "in the cockpit" : "off the pilot seat",
                              cockpit ? "" : " (PAUSED)", was_yaw, was_pitch);
                     centred_canvas = true;
-                    if (!seated && cursor_canvas_auto()) {
+                    if (!seated) {
                         centred_off_seat++;
                         centred_logged = true;
-                        centred_canvas = !cursor_centred_ab() ||
-                                         (centred_off_seat % 2) == 1;
+                        centred_canvas = true;
                         X4VR_LOG("ui: menu with the HUD down %llu OPEN off "
                                  "the pilot seat — the cursor is drawn %s",
                                  (unsigned long long)centred_off_seat,
                                  centred_canvas
                                      ? "through the UI canvas (arm A)"
                                      : "at the raw pointer (arm B, take 339's)");
-                        if (cursor_centred_ab())
-                            X4VR_LOG("milestone: menu with the HUD down %llu "
-                                     "— cursor %s",
-                                     (unsigned long long)centred_off_seat,
-                                     centred_canvas ? "A (canvas)" : "B (raw)");
                     }
                 }
             }
@@ -6683,7 +6621,7 @@ void headlook_tick() {
     }
     if (x4vr::Shared *sh = x4vr_shared_state())
         sh->centred_menu.store(
-            centred_period && centred_canvas && cursor_canvas_auto() &&
+            centred_period && centred_canvas &&
                     !cinematic // F6: X4's UI is not on the canvas there
                 ? 1u
                 : 0u,

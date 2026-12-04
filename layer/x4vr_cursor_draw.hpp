@@ -1098,7 +1098,7 @@ private:
     // a cursor can occupy -- and with a contracting canvas the two differ by
     // the whole of the defect.
     //
-    // Kept PER ARM for the X4VR_CURSOR_CANVAS_AB run: index 0 is "a canvas was
+    // Kept PER ARM (the X4VR_CURSOR_CANVAS_AB run's, and auto's frames since): index 0 is "a canvas was
     // passed", index 1 is "none was". Derived from the pointer the caller
     // actually handed us, not from re-reading the knob — an instrument that
     // re-derives the decision it reports can evaluate a different predicate

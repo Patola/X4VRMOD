@@ -1351,6 +1351,18 @@ plant /tmp/census-hw-only.log '[  999970.000] inject  headlook: armed — the ca
 want "headlook: the armed line asks for the write (no report -> FAIL)" /tmp/census-hw-only.log "FAIL|  - " "head-look's camera write asked, but no write report"
 absent "headlook: neither the line nor the knob -> the write is not asked" "$BASE" "FAIL  head-look's camera write"
 
+# ------------------------------------------ cursor and HUD: always on since 2026-12-04
+# Their variables left the run line; the injector's always-on line is the intent.
+caon='[  999969.000] inject  env: always on since the knob cleanup of 2026-12-04: the drawn cursor, its canvas in menus (auto), the HUD mouse, steering line A and its targeting'
+grep -qF '"env: always on since the knob cleanup of 2026-12-04: the drawn "' injector/x4vr_inject.cpp &&
+grep -qF '"cursor, its canvas in menus (auto), the HUD mouse, steering line "' injector/x4vr_inject.cpp &&
+grep -qF '"A and its targeting");' injector/x4vr_inject.cpp \
+    && ok "cursor/HUD: the planted always-on line matches the injector's" \
+    || bad "cursor/HUD: the injector's always-on line changed — replant below"
+plant /tmp/census-cur-always.log "$caon"
+want "cursor/HUD: the line asks for the HUD mouse (no patch -> FAIL)" /tmp/census-cur-always.log "FAIL|  - " "the patch was never reported PATCHED"
+absent "cursor/HUD: without it, nothing is asked" "$BASE" "FAIL  .*never reported PATCHED"
+
 # ------------------------------------------ footlevel: on foot the body kept level
 flfmt=1
 for frag in '"footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "' \

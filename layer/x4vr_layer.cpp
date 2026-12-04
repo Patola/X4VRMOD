@@ -13002,10 +13002,9 @@ const x4vr::Shared *shared_state() {
 // confirmed correction becomes the behaviour, and reproducing a take from before
 // it has to say so explicitly.
 //
-// The knob gates *configuration*, not a per-frame branch: with X4VR_CURSOR=0 the
-// overlay is never configured, so it is never ready and the present path costs
-// nothing.
-const bool g_cursor_enabled = x4vr::env_on("X4VR_CURSOR", true);
+// Always configured (X4VR_CURSOR=0 left the overlay unconfigured until the knob
+// cleanup of 2026-12-04).
+constexpr bool g_cursor_enabled = true;
 
 // #46. Whether the drawn cursor takes the UI canvas map. **Default ON, which
 // is every prior take's behaviour**, so this is an elimination knob and not a
@@ -13029,29 +13028,16 @@ const bool g_cursor_enabled = x4vr::env_on("X4VR_CURSOR", true);
 // Switching it OFF should invert both halves — cockpit correct, menus wrong.
 // If it does, the mechanism is settled and the fix is a per-context choice,
 // not a global one. See [[x4vr-eliminate-dont-instrument]].
-// `X4VR_CURSOR_CANVAS_AB=<seconds>` alternates instead, so one mode is the
-// other's reference INSIDE one run -- Patola's eye is reliable for a switch
-// within a run and not for intensity against memory of an earlier one
-// ([[patola-senses-transitions-not-magnitudes]]). Transitions are logged so
-// his report can be correlated against the schedule rather than against his
-// recollection of which arm he was in.
-//
-// `X4VR_CURSOR_CANVAS=auto` (take 327) is the per-context choice those two
-// takes asked for: through the canvas while X4 reports a full-screen menu (the
-// injector polls IsFullscreenMenuDisplayed into the channel), at the raw
+// The per-context choice those two takes asked for (take 327, the only mode
+// since the knob cleanup of 2026-12-04, when X4VR_CURSOR_CANVAS and its A/B
+// X4VR_CURSOR_CANVAS_AB went): through the canvas while X4 shows UI the
+// pointer belongs to -- a full-screen menu (the injector polls
+// IsFullscreenMenuDisplayed into the channel), an on-foot menu, a menu with
+// the HUD down, X4's right-click menu -- at the raw pointer otherwise.
 // pointer otherwise. Take 326 drew raw in the map, and its right-click menu
 // closed under a cursor that sat on the row X4 was not testing.
 bool cursor_canvas() {
-    static const bool automatic = [] {
-        const char *e = getenv("X4VR_CURSOR_CANVAS");
-        return e && !strcmp(e, "auto");
-    }();
-    static const bool on = x4vr::env_on("X4VR_CURSOR_CANVAS", true);
-    static const double ab = [] {
-        const char *e = getenv("X4VR_CURSOR_CANVAS_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    if (ab <= 0.0 && automatic) {
+    {
         // Take 338: an on-foot menu holding the pointer (the interact menu,
         // an NPC dialog) is UI as much as a full-screen one; the injector
         // says which (foot_menu_tick).
@@ -13095,24 +13081,6 @@ bool cursor_canvas() {
         }
         return want > 0;
     }
-    if (ab <= 0.0)
-        return on;
-    // Same clock idiom as the A/B above, rather than a second one.
-    struct timespec ts {};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    const double t = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-    static const double t0 = t;
-    const long phase = (long)((t - t0) / ab);
-    const bool want = (phase % 2) == 0; // phase 0 is ON, the shipped default
-    static long said = -1;
-    if (said != phase) {
-        said = phase;
-        X4VR_LOG("cursor canvas: phase %ld — ARM %s (canvas %s). %s", phase,
-                 want ? "A" : "B", want ? "ON" : "OFF",
-                 want ? "cursor on the UI canvas: right in menus/map"
-                      : "cursor at the raw pointer: right in the cockpit");
-    }
-    return want;
 }
 
 // The mouse-steering target for this frame (x4vr_steer.hpp), or null to draw

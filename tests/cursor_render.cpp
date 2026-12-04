@@ -106,11 +106,14 @@ int main() {
         if (sscanf(e, "%ux%u", &w, &h) == 2 && w >= 96 && h >= 64)
             kW = w, kH = h;
     }
-    // X4VR_STEER's target (x4vr_steer.hpp): X4VR_TEST_STEER=a, and the nose's
-    // offset from the eye's centre in pixels, X4VR_TEST_NOSE_PX=dx,dy.
+    // The steering target (x4vr_steer.hpp): X4VR_TEST_STEER=a draws A, and the
+    // nose's offset from the eye's centre in pixels, X4VR_TEST_NOSE_PX=dx,dy.
     // Drawn with no canvas, as in the cockpit, where X4 shows its line.
+    const char *test_steer = getenv("X4VR_TEST_STEER");
     const x4vr::steer::Mode steer_mode =
-        x4vr::steer::mode_from_env(getenv("X4VR_TEST_STEER"));
+        test_steer && (!strcmp(test_steer, "a") || !strcmp(test_steer, "A"))
+            ? x4vr::steer::kNose
+            : x4vr::steer::kOff;
     int32_t nose_px = 0, nose_py = 0;
     if (const char *e = getenv("X4VR_TEST_NOSE_PX"))
         sscanf(e, "%d,%d", &nose_px, &nose_py);

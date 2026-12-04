@@ -153,6 +153,11 @@ def main(path):
     # 2026-12-03, which the injector says once. Gate on intent, either way.
     hw_on = bool(re.search(r"\bX4VR_HEADLOOK_WRITE=1\b", run or "")) or \
         "headlook: armed — the camera write is head-look's only path" in text
+    # The cursor and HUD features the run line asked for by name until the knob
+    # cleanup of 2026-12-04; since then the injector says they are always on.
+    cur_always = ("env: always on since the knob cleanup of 2026-12-04: the drawn "
+                  "cursor, its canvas in menus (auto), the HUD mouse, steering line "
+                  "A and its targeting") in text
     # Issue #4: X4 without the injector, though the run asked for it (the
     # layer decides, from X4VR_NO_INJECT). Head-look, the menus' placement
     # and the cursor are all off, and nothing else here would say why: the
@@ -4566,7 +4571,7 @@ def main(path):
     # X4's IsFullscreenMenuDisplayed and logs each change; the layer logs each
     # change of the mapping it actually used. Both ends are checked: a menu the
     # injector saw that never reached the layer's choice is the switch failing.
-    ca_asked = bool(re.search(r"\bX4VR_CURSOR_CANVAS=auto\b", run or ""))
+    ca_asked = bool(re.search(r"\bX4VR_CURSOR_CANVAS=auto\b", run or "")) or cur_always
     ui_up = re.findall(r"\[\s*([\d.]+)\]\s+inject\s+ui: full-screen menu "
                        r"(UP|DOWN)", text)
     # The layer's ON names its reason since take 339: a full-screen menu, an
@@ -6623,8 +6628,8 @@ def main(path):
     # off the eye). Intent is the run line; each link of the chain is checked
     # separately, so a silent overlay names the link that broke.
     st_m = re.search(r"\bX4VR_STEER=(\S+)", run or "")
-    st_asked = bool(st_m) and st_m.group(1) in ("a", "A", "nose", "b", "B",
-                                                "gaze")
+    st_asked = (bool(st_m) and st_m.group(1) in ("a", "A", "nose", "b", "B",
+                                                 "gaze")) or cur_always
     st_ok = re.search(r"steer: all (\d+) ShouldShowMouseSteeringHelperLine "
                       r"sites match", text)
     st_ref = re.search(r"steer: REFUSED — (.*)", text)
@@ -7206,7 +7211,7 @@ def main(path):
     # intent: asked means PATCHED; a period after head-look armed that lasted
     # must show the feed passing the stub, and a run with 30 s of it on must
     # show perspective layer picks scaled (the split stub on its branch).
-    um_asked = bool(re.search(r"\bX4VR_HUD_MOUSE=1\b", run or ""))
+    um_asked = bool(re.search(r"\bX4VR_HUD_MOUSE=1\b", run or "")) or cur_always
     um_patched = "uimouse: PATCHED" in text
     um_refused = re.search(r"uimouse: patch REFUSED — (.*?)\. X4's HUD", text)
     um_arm = re.search(r"\[\s*([\d.]+)\]\s+inject\s+milestone: head-look write "
@@ -7345,7 +7350,7 @@ def main(path):
     # Gate on intent: asked means PATCHED, a steering run must switch the
     # shift on, and a period that lasted must show the stub SHIFTING the ray:
     # patched is not executed.
-    ap_asked = bool(re.search(r"\bX4VR_STEER_PICK=1\b", run or ""))
+    ap_asked = bool(re.search(r"\bX4VR_STEER_PICK=1\b", run or "")) or cur_always
     ap_patched = "aimpick: PATCHED" in text
     ap_refused = re.search(r"aimpick: patch REFUSED — (.*?)\. X4 targets",
                            text)

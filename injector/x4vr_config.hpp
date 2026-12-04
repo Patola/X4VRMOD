@@ -50,15 +50,14 @@ struct TagOverride {
 // interfere with stereo/reprojection turned off. Values match X4's own
 // encoding for each tag (bool-ish tags use false, level tags use 0,
 // antialiasing uses the string "none").
-// True when the layer is making X4 render a single eye (half width). Both
-// components read the same two variables so they cannot disagree about it.
+// True when the layer is making X4 render a single eye (half width): always
+// with X4VR_SBS (X4VR_SBS_SPLIT=0 fell back to full width until the knob
+// cleanup of 2026-12-03). Both components read the same variable so they
+// cannot disagree about it.
 inline bool sbs_split_render() {
     static const bool on = [] {
         const char *sbs = getenv("X4VR_SBS");
-        if (!(sbs && *sbs && *sbs != '0'))
-            return false;
-        const char *split = getenv("X4VR_SBS_SPLIT");
-        return !(split && *split && *split == '0');
+        return sbs && *sbs && *sbs != '0';
     }();
     return on;
 }
