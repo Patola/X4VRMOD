@@ -43,6 +43,11 @@
 namespace x4vr {
 namespace csmfit {
 
+// The player camera's effective field (radians, option x base) -- what the
+// fit is sized against. Read, never written. (It was x4vr_shadowfov.hpp's
+// kEffective until that experiment went, 2026-12-04.)
+inline constexpr uintptr_t kCamEffectiveField = 0x874;
+
 using camwatch::Site;
 
 // X4's aspect globals and their initial value (written at 0x2025686 from the

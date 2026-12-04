@@ -72,8 +72,7 @@ extern char **environ;
 #include <link.h>
 
 #include "../common/x4vr_reloc.hpp"
-#include "x4vr_shadowfov.hpp"
-#include "x4vr_fieldab.hpp"
+#include "x4vr_gameclock.hpp"
 #include "x4vr_csmfit.hpp"
 #include "x4vr_content.hpp"
 #include "x4vr_lua.hpp"
@@ -3547,7 +3546,7 @@ static void camwrite_refuse(const char *why, bool alarm) {
 
 // May we write into `cam` now? The code sites once per session; the rest per
 // tick, because a camera, its mode or X4's parameters can change under us.
-static bool x4_game_time(double *out); // with X4VR_FIELD_AB, below
+static bool x4_game_time(double *out); // below
 
 // x4vr::camwrite::SpeedOwner, applied: X4's follower speed at zero while the
 // camera is in mode 0, X4's own value in every other mode (take 351). Runs
@@ -3680,11 +3679,11 @@ static bool camwrite_ready(uintptr_t cam, float plim_deg, float ylim_deg) {
     // loading screen: writing then is harmless, announcing it then misleads.
     // Two seconds of running game time, the same gate the A/Bs use.
     static bool said = false;
-    static x4vr::fieldab::GameClock clock;
+    static x4vr::gameclock::GameClock clock;
     if (!said) {
         double gt = 0.0;
         if (x4_game_time(&gt) &&
-            x4vr::fieldab::game_clock_step(clock, gt, mono_seconds(), 2.0, 1.0)) {
+            x4vr::gameclock::game_clock_step(clock, gt, mono_seconds(), 2.0, 1.0)) {
             said = true;
             X4VR_LOG("milestone: head-look write ARMED — the view now follows "
                      "your head without mouse-look.");
@@ -3771,162 +3770,10 @@ static void camwrite_report(bool final) {
     g_camwrite.sway_deg = g_camwrite.sway_m = 0.f;
 }
 
-// ------------------------------------------------ X4VR_SHADOWFOV_AB=<s>
-//
-// #70's suspect switched live: X4's camera keeps a BASE field (camera+0x890,
-// the 73.74 deg default) that several systems size by, while the picture uses
-// option x base (+0x874). FIX phases widen the base to the rendered field;
-// CONTROL phases put X4's default back. Patola watches the cockpit shadows
-// across the switches, announced by notification. See x4vr_shadowfov.hpp.
-static double shadowfov_period() {
-    static const double p = [] {
-        const char *e = getenv("X4VR_SHADOWFOV_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    return p;
-}
-
-namespace {
-struct ShadowFov {
-    bool armed = false;
-    uintptr_t cam = 0;
-    double t0 = 0.0;
-    long phase = -1;
-    uint64_t base_writes = 0, restores = 0, write_failed = 0;
-    char refusal[200] = "";
-};
-ShadowFov g_sfov;
-} // namespace
-
-static void shadowfov_refuse(const char *why) {
-    if (strcmp(g_sfov.refusal, why) != 0) {
-        snprintf(g_sfov.refusal, sizeof g_sfov.refusal, "%s", why);
-        X4VR_LOG("shadowfov: REFUSED — %s", why);
-    }
-}
-
-static void shadowfov_tick() {
-    using namespace x4vr::shadowfov;
-    const double period = shadowfov_period();
-    if (period <= 0.0)
-        return;
-    auto rd = [](uintptr_t va, void *o, size_t n) { return x4_read(va, o, n); };
-    static int sites = -1;
-    if (sites < 0) {
-        uintptr_t bad = 0;
-        float def = 0.f;
-        const bool code = verify_sites(rd, &bad);
-        const bool cst = x4_read(kDefaultAddr, &def, sizeof def) &&
-                         std::fabs(def - kDefault) < 1e-6f;
-        sites = code && cst ? 1 : 0;
-        if (sites)
-            X4VR_LOG("shadowfov: all %zu field sites match X4 9.00 and X4's "
-                     "default field reads %.7f rad (73.74 deg)",
-                     sizeof kSites / sizeof kSites[0], def);
-        else {
-            X4VR_LOG("shadowfov: REFUSED for the session — %s",
-                     !code ? "a field site differs from the analysed build"
-                           : "X4's default-field constant is not 1.2870022");
-            X4VR_LOG("milestone: shadow A/B REFUSED — this X4 is not the "
-                     "analysed build. Nothing will switch; quit and tell me.");
-        }
-    }
-    if (!sites)
-        return;
-    static const float option = [] {
-        const char *e = getenv("X4VR_FOV");
-        return e && *e ? strtof(e, nullptr) : 0.0f;
-    }();
-    if (option <= 0.0f) {
-        shadowfov_refuse("X4VR_FOV is unset — there is no widened field to "
-                         "match the base to");
-        return;
-    }
-    const uintptr_t cam = x4_player_camera();
-    Read r{};
-    if (!cam || !self_read(cam + kBase, &r.base, sizeof r.base) ||
-        !self_read(cam + kEffective, &r.effective, sizeof r.effective))
-        return;
-    if (cam != g_sfov.cam) {
-        // A new camera (load, seat change): its fields must read as the
-        // layout says before it is touched.
-        if (!layout_ok(r, option)) {
-            char why[200];
-            snprintf(why, sizeof why,
-                     "camera %p reads base %.5f effective %.5f, not X4's "
-                     "default %.5f and option %.4f x it",
-                     (void *)cam, r.base, r.effective, kDefault, option);
-            shadowfov_refuse(why);
-            return;
-        }
-        g_sfov.cam = cam;
-        g_sfov.refusal[0] = 0;
-        X4VR_LOG("shadowfov: ARMED on camera %p — base %.5f effective %.5f "
-                 "(rendered field %.5f rad = %.2f deg); phases of %.0f s, "
-                 "CONTROL first",
-                 (void *)cam, r.base, r.effective, rendered(option),
-                 rendered(option) * 57.2957795f, period);
-        if (!g_sfov.armed) {
-            g_sfov.armed = true;
-            g_sfov.t0 = mono_seconds();
-        }
-    }
-    const double el = mono_seconds() - g_sfov.t0;
-    const bool fix = fix_phase(el, period);
-    const long phase = (long)(el / period);
-    if (phase != g_sfov.phase) {
-        g_sfov.phase = phase;
-        X4VR_LOG("shadowfov: phase %ld %s", phase,
-                 fix ? "FIX — the base field widened to the rendered field"
-                     : "CONTROL — X4's default base field");
-        X4VR_LOG("milestone: shadows %s (phase %ld). Watch the cockpit "
-                 "shadows as you turn your head.",
-                 fix ? "FIX" : "CONTROL", phase);
-    }
-    const Action a = decide(r, option, fix);
-    if (a.write_base) {
-        if (self_write(cam + kBase, &a.base, sizeof a.base))
-            g_sfov.base_writes++;
-        else
-            g_sfov.write_failed++;
-    }
-    if (a.write_effective) {
-        if (self_write(cam + kEffective, &a.effective, sizeof a.effective)) {
-            if (g_sfov.restores++ < 5)
-                X4VR_LOG("shadowfov: X4 set the effective field to %.5f (its "
-                         "setter recomputing option x base?) — restored to "
-                         "%.5f", r.effective, a.effective);
-        } else {
-            g_sfov.write_failed++;
-        }
-    }
-    static double last = 0.0;
-    const double now = mono_seconds();
-    if (now - last >= 10.0) {
-        last = now;
-        X4VR_LOG("shadowfov: phase %ld %s | base %.5f effective %.5f | %llu "
-                 "base write(s), %llu effective restore(s), %llu failed",
-                 phase, fix ? "FIX" : "CONTROL", r.base, r.effective,
-                 (unsigned long long)g_sfov.base_writes,
-                 (unsigned long long)g_sfov.restores,
-                 (unsigned long long)g_sfov.write_failed);
-    }
-}
-
-// ------------------------------------------------ X4VR_FIELD_AB=<s>
-//
-// #70's knee switched live, flatscreen: phase A renders at X4VR_FOV, phase B
-// at X4VR_FIELD_B (default 1.24), by writing X4's EFFECTIVE field
-// (camera+0x874). Phases start only once game time runs with the cockpit
-// camera up; each is announced. See x4vr_fieldab.hpp. The layer's `camuj`
-// lines say, per phase, what X4 actually drew with.
-static double fieldab_period() {
-    static const double p = [] {
-        const char *e = getenv("X4VR_FIELD_AB");
-        return e && *e ? atof(e) : 0.0;
-    }();
-    return p;
-}
+// #70's two experiments that never shipped went in the knob cleanup of
+// 2026-12-04: X4VR_SHADOWFOV_AB (the camera's base field widened, take 322's
+// refuted suspect) and X4VR_FIELD_AB (the field switched live, takes 226-228's
+// knee). #70's fix is the cascade fit below.
 
 // X4's game clock. `double GetCurrentGameTime(void);` is declared in X4's
 // Lua cdefs; its body reads a thread-local clock (0xa41960: a TLS-init check,
@@ -3945,192 +3792,7 @@ static bool x4_game_time(double *out) {
     return true;
 }
 
-namespace {
-struct FieldAb {
-    bool armed = false, started = false;
-    uintptr_t cam = 0;
-    double t0 = 0.0;
-    long phase = -1;
-    float last_written = 0.f;
-    uint64_t writes = 0, reverted = 0, failed = 0, ticks_a = 0, ticks_b = 0,
-             held_a = 0, held_b = 0;
-    char refusal[200] = "";
-    x4vr::fieldab::GameClock clock;
-};
-FieldAb g_fab;
-} // namespace
-
-static void fieldab_refuse(const char *why) {
-    if (strcmp(g_fab.refusal, why) != 0) {
-        snprintf(g_fab.refusal, sizeof g_fab.refusal, "%s", why);
-        X4VR_LOG("fieldab: REFUSED — %s", why);
-    }
-}
-
-static void fieldab_tick() {
-    using namespace x4vr::fieldab;
-    const double period = fieldab_period();
-    if (period <= 0.0)
-        return;
-    auto rd = [](uintptr_t va, void *o, size_t n) { return x4_read(va, o, n); };
-    static int sites = -1;
-    if (sites < 0) {
-        uintptr_t bad = 0;
-        float def = 0.f;
-        const bool code = verify_sites(rd, &bad);
-        const bool cst =
-            x4_read(x4vr::shadowfov::kDefaultAddr, &def, sizeof def) &&
-            std::fabs(def - kDefault) < 1e-6f;
-        sites = code && cst ? 1 : 0;
-        if (sites)
-            X4VR_LOG("fieldab: all %zu effective-field sites match X4 9.00; "
-                     "X4's default field reads %.7f rad",
-                     sizeof kSites / sizeof kSites[0], def);
-        else {
-            X4VR_LOG("fieldab: REFUSED for the session — %s",
-                     !code ? "an effective-field site differs from the "
-                             "analysed build"
-                           : "X4's default-field constant is not 1.2870022");
-            X4VR_LOG("milestone: field A/B REFUSED — this X4 is not the "
-                     "analysed build. Nothing will switch; quit and tell me.");
-        }
-    }
-    if (!sites)
-        return;
-    static const float opt_a = [] {
-        const char *e = getenv("X4VR_FOV");
-        return e && *e ? strtof(e, nullptr) : 0.0f;
-    }();
-    static const float opt_b = [] {
-        const char *e = getenv("X4VR_FIELD_B");
-        return e && *e ? strtof(e, nullptr) : 1.24f;
-    }();
-    if (opt_a <= 0.0f || opt_b <= 0.0f) {
-        fieldab_refuse("X4VR_FOV is unset — phase A has no field");
-        return;
-    }
-    // The game clock, every tick, logged when it starts or stops running.
-    double gt = 0.0;
-    const double wall = mono_seconds();
-    const bool have_gt = x4_game_time(&gt);
-    const bool was = g_fab.clock.running;
-    const bool running =
-        have_gt && game_clock_step(g_fab.clock, gt, wall, 5.0, 1.0);
-    if (running != was)
-        X4VR_LOG("gametime: %s (game time %.1f s)",
-                 running ? "RUNNING — 5 s of play counted" : "stopped",
-                 gt);
-    static double last_gt_log = 0.0;
-    if (wall - last_gt_log >= 10.0) {
-        last_gt_log = wall;
-        X4VR_LOG("gametime: %.2f s (running %d)", gt, running ? 1 : 0);
-    }
-    const uintptr_t cam = x4_player_camera();
-    float eff = 0.f;
-    int32_t mode = -1;
-    if (!cam || !self_read(cam + kEffective, &eff, sizeof eff) ||
-        !self_read(cam + x4vr::camwatch::kCamMode, &mode, sizeof mode))
-        return;
-    if (cam != g_fab.cam) {
-        // A camera seen for the first time must read X4's own A field.
-        if (!layout_ok(eff, opt_a)) {
-            char why[200];
-            snprintf(why, sizeof why,
-                     "camera %p reads effective field %.5f, not option %.4f x "
-                     "X4's default (%.5f)",
-                     (void *)cam, eff, opt_a, field_of(opt_a));
-            fieldab_refuse(why);
-            return;
-        }
-        g_fab.cam = cam;
-        g_fab.armed = true;
-        g_fab.refusal[0] = 0;
-        X4VR_LOG("fieldab: ARMED on camera %p — A %.4f (%.5f rad, %.2f deg, "
-                 "sx %.5f), B %.4f (%.5f rad, %.2f deg, sx %.5f); phases of "
-                 "%.0f s once game time runs",
-                 (void *)cam, opt_a, field_of(opt_a), field_of(opt_a) * 57.2957795f,
-                 sx_of(opt_a), opt_b, field_of(opt_b), field_of(opt_b) * 57.2957795f,
-                 sx_of(opt_b), period);
-    }
-    if (!g_fab.started) {
-        // The one unverified premise: that X4's clock runs on the thread we
-        // ask it from. If the cockpit camera has been up a minute and it never
-        // has, say so rather than let him wait for phases that cannot come.
-        static double cockpit_since = 0.0;
-        static bool said_stuck = false;
-        if (mode == 0 && cockpit_since == 0.0)
-            cockpit_since = wall;
-        if (mode == 0 && !running && !said_stuck && wall - cockpit_since > 60.0) {
-            said_stuck = true;
-            X4VR_LOG("fieldab: the cockpit camera has been up 60 s and game "
-                     "time never ran (it reads %.2f s) — no phase will start",
-                     gt);
-            X4VR_LOG("milestone: field A/B is waiting for game time that never "
-                     "runs. Quit and tell me.");
-        }
-        if (!(running && mode == 0))
-            return; // loading, a menu, or not the cockpit: no phase yet
-        g_fab.started = true;
-        g_fab.t0 = wall;
-        X4VR_LOG("fieldab: STARTED — game time %.1f s running, cockpit camera "
-                 "up", gt);
-    }
-    const double el = wall - g_fab.t0;
-    const bool b = phase_b(el, period);
-    const long phase = (long)(el / period);
-    if (phase != g_fab.phase) {
-        g_fab.phase = phase;
-        X4VR_LOG("fieldab: phase %ld %s", phase,
-                 b ? "B — the NARROW field" : "A — the WIDE field");
-        // The "enough" notice rides IN the phase notice, from phase 8 on:
-        // take 324 sent it as a second notification in the same instant, it
-        // was lost behind the first, and Patola flew to phase 21 wondering
-        // whether the count was a bug.
-        X4VR_LOG("milestone: field %s (phase %ld) — %s. Watch the cockpit "
-                 "shadows while you look around.%s",
-                 b ? "B" : "A", phase,
-                 b ? "narrow, shadows expected steady"
-                   : "wide, shadows expected to fade",
-                 phase >= 8 ? " 4 of each are DONE: quit through the menu "
-                              "whenever you like (phases go on until you do)."
-                            : "");
-    }
-    // Held? The value X4 has NOW, against this phase's field: a tick that
-    // finds it changed since our last write was X4 putting its own back.
-    const float want = field_of(b ? opt_b : opt_a);
-    const bool held = std::fabs(eff - want) <= 1e-5f;
-    (b ? g_fab.ticks_b : g_fab.ticks_a)++;
-    if (held)
-        (b ? g_fab.held_b : g_fab.held_a)++;
-    if (g_fab.writes && !held && std::fabs(eff - g_fab.last_written) > 1e-5f &&
-        std::fabs(g_fab.last_written - want) <= 1e-5f)
-        g_fab.reverted++;
-    const Action a = decide(eff, opt_a, opt_b, b);
-    if (a.write) {
-        if (self_write(cam + kEffective, &a.value, sizeof a.value)) {
-            g_fab.writes++;
-            g_fab.last_written = a.value;
-        } else {
-            g_fab.failed++;
-        }
-    }
-    static double last = 0.0;
-    if (wall - last >= 5.0) {
-        last = wall;
-        X4VR_LOG("fieldab: phase %ld %s | effective %.5f | held A %llu/%llu B "
-                 "%llu/%llu tick(s) | %llu write(s), %llu reverted by X4, %llu "
-                 "failed",
-                 phase, b ? "B" : "A", eff, (unsigned long long)g_fab.held_a,
-                 (unsigned long long)g_fab.ticks_a,
-                 (unsigned long long)g_fab.held_b,
-                 (unsigned long long)g_fab.ticks_b,
-                 (unsigned long long)g_fab.writes,
-                 (unsigned long long)g_fab.reverted,
-                 (unsigned long long)g_fab.failed);
-    }
-}
-
-// ------------------------------------------------ X4VR_CSM_COVER=<rho>
+// ------------------------------------------------ #70: the shadow cascades
 //
 // #70's fix. X4's cascade fit sizes each cascade by 1/tan of the half-field
 // where the frustum needs tan, so at 110 deg the cockpit's corners fall out of
@@ -4218,7 +3880,7 @@ static void csmfit_tick() {
     float field = 0.f;
     int32_t mode = -1;
     if (cam) {
-        self_read(cam + x4vr::shadowfov::kEffective, &field, sizeof field);
+        self_read(cam + kCamEffectiveField, &field, sizeof field);
         self_read(cam + x4vr::camwatch::kCamMode, &mode, sizeof mode);
     }
     if (!(field > 0.1f && field < 3.1f))
@@ -4992,17 +4654,17 @@ static void ptrwatch_tick() {
 
 static void load_recentre_tick() {
     static uintptr_t done_cam = 0, clock_cam = 0;
-    static x4vr::fieldab::GameClock clock;
+    static x4vr::gameclock::GameClock clock;
     const uintptr_t cam = g_camwrite.armed_cam;
     if (!cam || cam == done_cam)
         return;
     if (clock_cam != cam) {
         clock_cam = cam;
-        clock = x4vr::fieldab::GameClock{};
+        clock = x4vr::gameclock::GameClock{};
     }
     double gt = 0.0;
     if (!x4_game_time(&gt) ||
-        !x4vr::fieldab::game_clock_step(clock, gt, mono_seconds(), 2.0, 1.0))
+        !x4vr::gameclock::game_clock_step(clock, gt, mono_seconds(), 2.0, 1.0))
         return;
     if (g_fullscreen_up.load(std::memory_order_relaxed))
         return; // a full-screen menu holds the pointer; after it closes
@@ -7272,8 +6934,6 @@ void SDL_PumpEvents(void) {
         camwatch_tick();
         camwatch_comove_tick();
         hoverview_tick();
-        shadowfov_tick();
-        fieldab_tick();
         csmfit_tick();
         fullscreen_menu_tick();
         foot_menu_tick();
