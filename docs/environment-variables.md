@@ -3,7 +3,7 @@
 What the mod still reads, and why each one is still there. The cleanup of 2026-12-02 to
 2026-12-04 made every fix the only code path (batch 2) and every tuning number a constant
 (batch 3); what remains is below. Nothing here is a fix that can be switched off, except the
-four launch-script switches in the last section, which the batches did not cover.
+two launch-script workarounds Patola chose to keep switchable.
 
 A player never needs any of these: the launcher writes the settings and the shipping
 defaults (`launch/defaults.conf`, 24 rows) set the rest. The run line every log starts with
@@ -36,6 +36,8 @@ defaults (`launch/defaults.conf`, 24 rows) set the rest. The run line every log 
 | `X4VR_FOG_AB` | the nebula A/B (vanilla against ours, blind) |
 | `X4VR_UI_LAYER` | experiment: the UI in a composition layer of its own; a possible direction |
 | `X4VR_POSE_ROTATE` | experiment: the picture rotated by the pose in the shaders; a possible direction |
+| `X4VR_NODCC` | `=0` stops forcing `RADV_DEBUG=nodcc`, without which antialiasing `none` paints X4's frame with a grid of saturated blocks (AMD); kept switchable, to measure its cost |
+| `X4VR_GRAB_CURSOR` | `=0` stops forcing gamescope's `--force-grab-cursor`, without which the first-person view pins to the floor; kept switchable |
 
 ## Architecture switches (the launcher always sets them)
 
@@ -88,14 +90,6 @@ first six (`launch/defaults.conf`'s debug level).
 | `X4VR_APP` | X4's application name, which the layer recognises X4 by, should X4 ever rename it |
 | `X4VR_X11`, `X4VR_SDL_DRIVER`, `X4VR_DECORATED`, `X4VR_FOSSILIZE` | the window system and the Vulkan layer chain, for a machine that needs them |
 
-## Not covered by the cleanup: the launch script's own switches
-
-These live in `launch/x4vr-launch.sh` and no take since 480 has set them. Two are fixes behind
-an off switch, the same pattern batch 2 removed; the others are experiments. Patola's call.
-
-| Variable | What it is | Recommendation |
-|---|---|---|
-| `X4VR_NODCC=0` | stops forcing `RADV_DEBUG=nodcc`, without which antialiasing `none` paints X4's frame with a grid of saturated blocks (AMD) | remove the switch: the workaround always on, on AMD |
-| `X4VR_GRAB_CURSOR=0` | stops forcing gamescope's `--force-grab-cursor`, without which the first-person view pins | remove the switch: always forced |
-| `X4VR_ZEROVRAM=1` | `RADV_DEBUG=zerovram`, another workaround for the same blocks, opt-in (it costs allocation time) | remove: `NODCC` is the one in use |
-| `X4VR_ONE_EYE=1`, `X4VR_WINDOWS_FULLSCREEN=1` | a one-eye render mode and a gamescope option, both from before stereo | remove |
+The launch script's three experiments (`X4VR_ZEROVRAM`, another workaround for the AMD blocks;
+`X4VR_ONE_EYE`, a one-eye render mode; `X4VR_WINDOWS_FULLSCREEN`, a gamescope option from
+before stereo) went at the end of the cleanup, on 2026-12-04.
