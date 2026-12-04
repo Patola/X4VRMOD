@@ -158,31 +158,6 @@
 #                         produces two different eyes. Uses the same
 #                         make_eye_shear derivation as the one-eye X4VR_EYE
 #                         path, with X4VR_IPD / X4VR_PROJ_SX / X4VR_PROJ_NEAR.
-#   X4VR_PROJ_MVP=0       task #23: the World modules that declare no camera
-#                         block cannot read sx per draw and fall back to the
-#                         baked X4VR_PROJ_SX, which is right at one zoom level
-#                         and wrong across the rest of the 0.75405..29.18689
-#                         range the scene camera covers. With this on they
-#                         recover sx from the per-object M_worldviewprojection
-#                         instead:
-#                           sx = |row0(MVP).xyz| / |row3(MVP).xyz|
-#                         which is exact for a rigid view and a uniformly
-#                         scaled object, the object's own scale cancelling.
-#                         Validated in tests/view_math.cpp over every measured
-#                         sx and scales from 0.01 to 3000 (worst relative error
-#                         2.4e-07), and spirv-val passes all 328 modules it
-#                         accepts out of take 74's 397.
-#                         Needs X4VR_PROJ_LIVE=1 -- it is the same fallback
-#                         chain and only runs where the camera-block patch has
-#                         already refused. ON BY DEFAULT since takes 109/110,
-#                         which moved all twelve modules with zero driver
-#                         rejections and no measurable frame-time change; set it
-#                         to 0 to put them back on the baked constant, which is
-#                         stage5-wide-field's behaviour exactly.
-#                         Read it in the "patched vertex shader" line:
-#                         mvp-sx= carries what baked-sx= used to.
-#                         Needs X4VR_MV=1: without a view mask there is only
-#                         ever view 0, and the result is the left eye twice.
 #   X4VR_VR=1             task #34: bring an OpenXR session up on X4's own
 #                         instance, device and queue. OFF by default.
 #                         The extensions the runtime needs (external_memory_fd,
@@ -299,7 +274,7 @@
 #                         one and the compositor's.
 #                         It stands down on its own when the run has not asked
 #                         for a drawn cursor -- X4VR_NO_LAYER=1, X4VR_SBS off,
-#                         X4VR_SBS_SPLIT=0, X4VR_CURSOR=0 -- logging which.
+#                         X4VR_CURSOR=0 -- logging which.
 #                         It does NOT stand down when the overlay merely fails,
 #                         and that is deliberate: no pointer at all is the
 #                         signal. See the dated decision in
@@ -322,20 +297,6 @@
 #                         shapes the fragment patch refuses.
 #                         Serials are per-run: a module number from one log may
 #                         only be opened in the dump directory of that same run.
-#   X4VR_SHEAR_LIGHTS=1   widen the World predicate to include geometry the
-#                         *camera* positions rather than a per-object matrix:
-#                         no set-3 block, and the vertex stage reads camera
-#                         member 0, 1, 7 or 8. That is what X4's instanced
-#                         deferred light volumes are (mod-0207: IO_center,
-#                         IO_radius, IO_lightcolor, six instance locations).
-#                         Without it they draw UNSHEARED while the geometry
-#                         they light is sheared, so the light lands on the
-#                         wrong pixels in view 1 -- task #22, P70.
-#                         Measured offline over 397 modules: +18 World, six of
-#                         them in the lighting passes, ZERO fullscreen and ZERO
-#                         present-pass modules, so it cannot move the HUD.
-#                         Default off: with it unset the predicate is
-#                         bit-identical to the known-good behaviour (320 World).
 #   X4VR_SBS_LAYERS=2     give the image X4 renders into a second array layer.
 #   X4VR_SBS_RIGHT_LAYER=1
 #                         take the right half of the composite from that
@@ -699,7 +660,7 @@ if [[ "${X4VR_GAMESCOPE:-0}" == 1 ]]; then
     if [[ "${X4VR_ONE_EYE:-0}" == 1 ]]; then
         W=$(( W / 2 ))
         export X4VR_RES="${W}x${H}"
-    elif [[ "${X4VR_SBS:-0}" == 1 && "${X4VR_SBS_SPLIT:-1}" != 0 ]]; then
+    elif [[ "${X4VR_SBS:-0}" == 1 ]]; then
         # gamescope stays at the full SBS width -- that is the window both eyes
         # are presented into -- but X4 must render one eye. State it here rather
         # than leaving the injector to infer it, so the window size and the

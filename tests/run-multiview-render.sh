@@ -456,7 +456,7 @@ fi
 # exactly takes 195/196 -- must still report NonWorld for it.
 uncam_log="$(mktemp)"
 env X4VR_LOG="$uncam_log" X4VR_MV=1 X4VR_STEREO=1 X4VR_PIPE_INVENTORY=1 \
-    X4VR_POSE=1 X4VR_POSE_ROTATE=1 X4VR_POSE_YAW=20 X4VR_SHEAR_LIGHTS=1 \
+    X4VR_POSE=1 X4VR_POSE_ROTATE=1 X4VR_POSE_YAW=20 \
     "VK_ADD_LAYER_PATH=$BUILD/layer" \
     "VK_LOADER_LAYERS_ENABLE=VK_LAYER_X4VR_core" \
     timeout 120 "$BIN" "$uncam" "$FS" "$SF" >/dev/null 2>&1

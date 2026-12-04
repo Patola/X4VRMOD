@@ -2232,7 +2232,8 @@ def main(path):
             fails.append(
                 f"the head never rolled more than {heads[-1]:.2f} deg, so this "
                 f"run does NOT exercise #77 whatever else it shows — tilt the "
-                f"head, or use X4VR_ROLL_FORCE to drive the shear directly")
+                f"head (X4VR_ROLL_FORCE drove the shear directly until "
+                f"2026-12-03)")
         elif not forced and heads[-1] < 5.0:
             print(f"roll    not exercised (head |roll| max {heads[-1]:.2f} deg) "
                   f"— fine for a take that was not about roll; it says nothing "

@@ -1393,17 +1393,15 @@ absent "footlevel: no walking, no footlevel -> silent" "$BASE" footlevel
 
 # ------------------------------------------ copysync: the runtime's queue waits for the copy
 # NVIDIA gives the runtime its own queue, and nothing ordered it with the copy
-# into its images (2026-11-21). Same guard on the formats.
+# into its images (2026-11-21). Same guard on the formats. The A/B
+# (X4VR_COPY_SYNC_AB) and the switch went in the knob cleanup of 2026-12-03:
+# its phase lines below are older logs', kept so they still score.
 csfmt=1
 for frag in '"%s: %llu copies into the runtime'"'"'s images, %llu waited for on the runtime'"'"'s "' \
             '"queue; of %llu new image(s) handed over at xrEndFrame, %llu (%.2f%%) still "' \
             '"being copied, %llu of them not waited for; xrEndFrame took %.3f ms on average",' \
             'snprintf(head, sizeof head, "copysync (%s)", when);' \
-            '"copysync: phase #%ld (%s) %s after %.0f s",' \
-            'copy_phase_report("ended");' 'copy_phase_report("was running at the end");' \
-            '"copysync: A/B at each recentre from here, phase #1 is %s — A leaves "' \
-            '"copysync: phase #%ld — %s, after recentre %ld"' \
-            ': "copysync: ON — the runtime has its own queue, and waits for "' \
+            '"copysync: ON — the runtime has its own queue, and waits for "' \
             '"copysync: not needed — the runtime shares X4'"'"'s queue, so its work "' \
             '"copysync: the wait on the runtime'"'"'s queue could not be submitted "'; do
     grep -qF -- "$frag" layer/x4vr_layer.cpp || { csfmt=0; echo "        missing: $frag"; }
@@ -1506,12 +1504,7 @@ for frag in '"%s: %llu X4 frame(s), %llu copied into the mod'"'"'s images, %llu 
             '"%llu time(s) the runtime had no image; %llu headset frame(s), %.1f a second, "' \
             '"xrEndFrame %.3f ms on average",' \
             'snprintf(head, sizeof head, "copyring (%s)", when);' \
-            'snprintf(head, sizeof head, "copyring: phase #%ld (%s) %s after %.0f s", g_ringphase_n + 1,' \
-            'ring_phase_report("ended");' 'ring_phase_report("was running at the end");' \
-            '"copyring: A/B at each recentre from here, phase #1 is %s — A copies "' \
-            '"copyring: phase #%ld — %s, after recentre %ld"' \
-            '? "copyring: ON — X4'"'"'s picture goes into the mod'"'"'s own images, and "' \
-            '"copyring: X4VR_COPY_SYNC_AB is set too — two A/Bs in one run can'"'"'t be "' \
+            '"copyring: ON — X4'"'"'s picture goes into the mod'"'"'s own images, and "' \
             '"copyring: NOT built — %s; rc8'"'"'s way all session"' \
             '"copyring: %u images of %ux%u x2 layers, format %d, %.0f MB, copied on into the "'; do
     grep -qF -- "$frag" layer/x4vr_layer.cpp || { crfmt=0; echo "        missing: $frag"; }
@@ -1539,9 +1532,8 @@ want "copyring phases: B handed none over -> FAIL" /tmp/census-cr-bbad.log "FAIL
 want "copyring: asked, not built -> FAIL" /tmp/census-cr-nb.log "FAIL" "its images were not built (no device memory for it)"
 plant /tmp/census-cr-nbdef.log '[  999968.000] layer   copyring: NOT built — no device memory for it; rc8'"'"'s way all session'
 want "copyring: on by default, not built -> FAIL" /tmp/census-cr-nbdef.log "FAIL" "so this run went rc8's way"
-grep -qF -- ': "copyring: OFF (X4VR_COPY_RING=0) — X4'"'"'s picture is copied "' layer/x4vr_layer.cpp \
-    && ok "copyring: the OFF line matches the layer's format" \
-    || bad "copyring: the OFF line changed — replant the line below"
+# The OFF line (X4VR_COPY_RING=0) and the A/B went in the knob cleanup of
+# 2026-12-03; the planted lines are older logs', kept so they still score.
 plant /tmp/census-cr-off.log '[  999968.000] layer   copyring: OFF (X4VR_COPY_RING=0) — X4'"'"'s picture is copied straight into the runtime'"'"'s image, and its queue waits (rc8)'
 want "copyring: switched off -> said" /tmp/census-cr-off.log copyring "OFF (X4VR_COPY_RING=0)"
 want "copyring: A/B asked of a build without it -> FAIL" /tmp/census-cr-base.log "FAIL" "the layer never mentioned copyring"
@@ -1890,7 +1882,7 @@ want "cinematic: never reached the layer -> FAIL" /tmp/census-cv-late.log "FAIL|
 absent "cinematic: none -> silent" "$BASE" cinematic
 
 # ------------------------------------ X4VR_HEAD_6DOF (head6)
-for f in '"head 6dof: neutral latched at (%.3f, %.3f, "' '"head 6dof: offset (%.3f, %.3f, %.3f) m in the "' '"head 6dof: REFUSED — it needs X4VR_POSE=1 and "' '"ON — the world drawn from the head' '"off — not steering in the cockpit (a menu, "'; do
+for f in '"head 6dof: neutral latched at (%.3f, %.3f, "' '"head 6dof: offset (%.3f, %.3f, %.3f) m in the "' '"head 6dof: REFUSED — it needs X4VR_POSE=1 "' '"ON — the world drawn from the head' '"off — not steering in the cockpit (a menu, "'; do
     if grep -qF "$f" layer/x4vr_layer.cpp; then
         ok "head6: the planted line matches a format ($f)"
     else

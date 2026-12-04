@@ -173,7 +173,7 @@ say "explicit angles: canvas B_x mirrors per eye" "$ok" "+/-0.24251"
 INVMOD=/tmp/x4vr-shaders/mod-0152.spv
 if [[ -r "$INVMOD" ]]; then
     for bp in 1 0; do
-        drive "invproj bp=$bp" "inv$bp.log" X4VR_PROJ_INVPROJ=1 \
+        drive "invproj bp=$bp" "inv$bp.log" \
             X4VR_BINDLESS_MIRROR=1 X4VR_BINDLESS_PATCH=$bp \
             X4VR_TEST_EARLY_SHADER="$INVMOD" >/dev/null
         n=$(grep -o 'invproj final: per-eye M_invprojection — [0-9]* modules' \

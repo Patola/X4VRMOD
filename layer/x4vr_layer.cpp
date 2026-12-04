@@ -229,10 +229,9 @@ x4vr::CopyRing &g_ring = x4vr::immortal<x4vr::CopyRing>();
 const bool g_sbs_enabled = x4vr::env_on("X4VR_SBS", false);
 
 // Whether X4 is made to render one eye's worth (half width) rather than the
-// full frame. On by default with X4VR_SBS=1; X4VR_SBS_SPLIT=0 falls back to
-// duplicating the left half of a full-width frame, which is the older and
-// less invasive behaviour.
-const bool g_sbs_split_render = x4vr::env_on("X4VR_SBS_SPLIT", true);
+// full frame. Always, with X4VR_SBS=1 (X4VR_SBS_SPLIT=0 fell back to
+// duplicating the left half of a full-width frame until the knob cleanup of
+// 2026-12-03).
 
 // Stage 2 groundwork: give the image X4 renders into (believing it is the
 // swapchain) a second array layer, so there is somewhere for the second eye
@@ -744,11 +743,8 @@ static void foot_late_say() {
 //
 // Still guarded at the call site: roll_on additionally requires pose_active()
 // and refuses to combine with the off-axis path, so this engages only in the
-// configuration take 221 validated. X4VR_ROLL_STEREO=0 turns it off.
-static bool roll_stereo_enabled() {
-    static const bool on = x4vr::env_on("X4VR_ROLL_STEREO", true);
-    return on;
-}
+// configuration take 221 validated. (X4VR_ROLL_STEREO=0 turned it off until
+// the knob cleanup of 2026-12-03.)
 
 // Present mode override, for measurement only. -1 leaves X4's choice alone.
 // 0 = IMMEDIATE, 1 = MAILBOX, 2 = FIFO (X4's own, and the one to play in).
@@ -1692,13 +1688,7 @@ std::atomic<uint64_t> g_invproj_uj_patched{0};
 // Fragment modules of X4's volumetric fog ray march that kept X4's own
 // inverse projections (take 348; see the patch site).
 std::atomic<uint64_t> g_fog_ray_kept{0};
-inline bool fog_ray_per_eye() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_FOG_RAY_PER_EYE");
-        return e && *e && *e != '0';
-    }();
-    return on;
-}
+
 // Task #22 measurement only. Counts modules whose volumetric fog composite was
 // forced to a passthrough, to separate "the fog produces the difference between
 // the eyes" from "the fog carries a difference made upstream".
@@ -2836,10 +2826,8 @@ uint64_t g_mirror_provisional_taken = 0, g_mirror_repaired = 0;
 // after it. The two differ by every image that has no layer 1 to point at.
 uint64_t g_mirror_unknown_seen = 0;
 
-const bool g_mirror_repair = [] {
-    const char *e = getenv("X4VR_MIRROR_REPAIR");
-    return !e || !*e || *e != '0'; // on unless explicitly disabled
-}();
+// The repair always runs (X4VR_MIRROR_REPAIR=0 disabled it until the knob
+// cleanup of 2026-12-03).
 
 VkImageView view_of_layer(DeviceData *d, VkDevice device, VkImageView v,
                           uint32_t layer) {
@@ -3124,7 +3112,7 @@ void bindless_mirror_writes(
                 view_of_layer(d, device, infos[j].imageView, 1);
             if (l1 == VK_NULL_HANDLE)
                 continue; // undoubled: the verbatim copy is the right answer
-            if (st == Layer1State::Unknown && g_mirror_repair) {
+            if (st == Layer1State::Unknown) {
                 // Recorded *before* the substitution, so the repair has the
                 // original view to put back.
                 std::lock_guard<std::mutex> plock(g_prov_mu);
@@ -3505,11 +3493,8 @@ const bool g_shear_nodepth = [] {
     return e && *e && *e != '0';
 }();
 
-// Shear the all-LDR/UI passes too. A probe -- see where it is read below.
-const bool g_shear_ui = [] {
-    const char *e = getenv("X4VR_SHEAR_UI");
-    return e && *e && *e != '0';
-}();
+// (X4VR_SHEAR_UI, a probe that sheared the all-LDR/UI passes too, went in the
+// knob cleanup of 2026-12-03: the UI is CPU hit-tested in screen space.)
 
 // Classify each subpass as "must not be sheared":
 //   * no colour attachments        -> shadow cascade (light space)
@@ -3558,26 +3543,6 @@ std::vector<bool> classify_unsheared(const CreateInfo *ci) {
             any = true;
             if (!is_ldr_format(ci->pAttachments[a].format))
                 all_ldr = false;
-        }
-        // **Elimination probe for the cockpit HUD, not a shipping mode.**
-        // Every HUD element measures ZERO disparity against -20 to -36 px on
-        // the world beside it (takes 151A/151B), so X4's cockpit panels are
-        // being drawn at infinity when they sit about a metre away. They reach
-        // this rule the same way the message box does -- one all-LDR pass draws
-        // both -- so no pass-level predicate can separate them, which is the
-        // hull-versus-menu-quad shape again.
-        //
-        // This knob shears that pass anyway. It is expected to be WRONG for
-        // half of what it touches: the menus and the message box are screen
-        // space and will shear when they should not, and because X4 hit-tests
-        // its UI on the CPU in unshifted screen space, clicking will not line
-        // up while it is on. That is acceptable for one look and unacceptable
-        // to ship. What it answers is which elements snap back onto the
-        // cockpit -- the set that wants the world treatment, and therefore what
-        // a late-selected variant has to key on.
-        if (g_shear_ui && any && all_ldr) {
-            unsheared[i] = false;
-            continue;
         }
         unsheared[i] = any && all_ldr;
     }
@@ -4876,8 +4841,7 @@ void bindless_report(const char *when) {
                      when, (unsigned long long)g_mirror_unknown_seen,
                      (unsigned long long)g_mirror_provisional_taken,
                      (unsigned long long)g_mirror_repaired, pending,
-                     g_mirror_provisional.size(),
-                     g_mirror_repair ? "" : " — REPAIR DISABLED");
+                     g_mirror_provisional.size(), "");
         }
         for (const auto &e : g_dsl_sets)
             X4VR_LOG("bindless mirror %s: layout #%u — %u set(s) allocated",
@@ -4914,13 +4878,10 @@ void bindless_report(const char *when) {
                  "are the shadow cascades)",
                  when, (unsigned long long)g_invproj_uj_patched.load());
         // Take 348: the fog ray march, kept on X4's own inverses on purpose.
-        if (g_fog_ray_kept.load() || fog_ray_per_eye())
+        if (g_fog_ray_kept.load())
             X4VR_LOG("invproj %s: fog ray march — %llu module(s) kept on X4's "
                      "own inverse projections%s",
-                     when, (unsigned long long)g_fog_ray_kept.load(),
-                     fog_ray_per_eye() ? " (X4VR_FOG_RAY_PER_EYE=1: none, "
-                                         "patched per eye as before take 349)"
-                                       : "");
+                     when, (unsigned long long)g_fog_ray_kept.load(), "");
         // Task #39. The affine on gl_Position and its undoing in the deferred
         // reconstruction are one change in two places, and the state where the
         // first happened and the second did not is a DEFECT, not a partial
@@ -6131,7 +6092,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateFramebuffer(
         for (uint32_t s : touched)
             ui_retract_if_disqualified(s, all_canvas);
         ui_identify_once();
-        if (g_mirror_repair) {
+        {
             for (uint32_t s : now_shared)
                 repair_mirror_for_image(d, device, s);
             // A masked writer confirms the guess the mirror already made, so
@@ -6394,27 +6355,21 @@ bool proj_live() {
 // read the camera was touched. Zero driver rejections, and frame time differed
 // by about 1% with the sign disagreeing between phases.
 //
-// X4VR_PROJ_MVP=0 turns it off, which restores the stage5-wide-field behaviour
-// exactly: those twelve go back to the baked constant.
+// Always on (X4VR_PROJ_MVP=0 restored the stage5-wide-field behaviour, those
+// twelve on the baked constant, until the knob cleanup of 2026-12-03).
 //
 // Note this is gated on proj_live() at the call site, which is still off by
 // default -- so "on" here means "on wherever the per-draw shear path is on",
 // not "on in every run".
-bool proj_mvp() {
-    static const bool on = x4vr::env_on("X4VR_PROJ_MVP", true);
-    return on;
-}
+
 
 // Take 397: the mvp route turns the eye offset with the head's roll and moves
 // it with the head's shift and forward offset, as the camera-block route does.
 // Until take 396 it did neither, so under any tilt its modules -- X4's
 // depth-only technique among them -- drew a hair off every other pass, and the
 // lights in ship interiors flickered with the tracked roll's jitter.
-// X4VR_MVP_ROLL=0 restores that, for a bisect.
-bool mvp_roll() {
-    static const bool on = x4vr::env_on("X4VR_MVP_ROLL", true);
-    return on;
-}
+// (X4VR_MVP_ROLL=0 restored that, for a bisect, until the knob cleanup of
+// 2026-12-03.)
 
 // Task #35. THE frustum pair — the one the affine is baked for and the one the
 // compositor is told about. Those two must be the same object, and that is the
@@ -6809,23 +6764,12 @@ float ui_wgate_eps() {
 // Task #82's gate POLARITY. Take 266 ran the w~1 polarity and produced the
 // exact inverse of the intended result, which is what identified the two
 // populations: the object markers are orthographic (w ~ 1) and X4's cockpit
-// HUD is perspective. Default true = scale the perspective draws.
-// X4VR_UI_WGATE_W1=1 restores take 266 for a bisect.
-bool ui_wgate_perspective() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_UI_WGATE_W1");
-        return !(e && *e && *e != '0');
-    }();
-    return on;
-}
+// HUD is perspective. The perspective draws are scaled (X4VR_UI_WGATE_W1=1
+// restored take 266 for a bisect until the knob cleanup of 2026-12-03).
 
-bool proj_invproj() {
-    static const bool on = [] {
-        const char *e = getenv("X4VR_PROJ_INVPROJ");
-        return !e || !*e || *e != '0';
-    }();
-    return on;
-}
+// The off-axis affine is always undone in the deferred reconstruction
+// (X4VR_PROJ_INVPROJ=0 left it, for a bisect, until the knob cleanup of
+// 2026-12-03).
 
 // The patching itself. Wrapped below so the dump happens on every path out of
 // it without four copies of the same two lines.
@@ -6990,29 +6934,6 @@ VkResult create_shader_module_inner(
             X4VR_LOG("stereo: ipd=%.4f sx=%.4f near=%.3f -> shear m8 L=%.5f "
                      "R=%.5f (per-view, gl_ViewIndex selects)",
                      ipd, sx, nz, K_world[8], K_world_r[8]);
-            // **The second gate.** Take 152 flipped the UI passes to sheared
-            // and changed NOTHING -- 33% of the frame at infinity before, 30%
-            // after, median -30 px both times. Reclassifying the pass only
-            // decides whether the *patched* module is bound; the matrix that
-            // module carries is a separate gate, and K_nonworld is identity
-            // unless someone sets it. So the probe bound a patched module that
-            // applied an identity transform, and the null refuted the knob
-            // rather than the hypothesis -- the same trap as the invproj knob
-            // that patched member 2 while the shadows read member 4.
-            //
-            // Treating the HUD as world geometry means giving it the world's
-            // matrices, so X4VR_SHEAR_UI now does both halves. Still a probe:
-            // the message box and the menus are genuinely screen space and get
-            // this wrongly too.
-            if (g_shear_ui) {
-                memcpy(K_nonworld, kl.m, sizeof(kl.m));
-                memcpy(K_nonworld_r, kr.m, sizeof(kr.m));
-                have_kr_nonworld = true;
-                X4VR_LOG("shear-ui probe: nonworld modules now carry the WORLD "
-                         "shear (m8 L=%.5f R=%.5f) — without this the pass "
-                         "reclassification alone is a no-op",
-                         K_nonworld[8], K_nonworld_r[8]);
-            }
         }
         // Direct matrices, which is what the offline suite drives: it needs
         // two layers that provably differ, without an IPD or a projection.
@@ -7411,7 +7332,7 @@ VkResult create_shader_module_inner(
     // Gated on the shear being active: with no shear there is no eye frame
     // to correct back from, and applying this alone would introduce the
     // very error it exists to remove.
-    if (proj_invproj() && have_k) {
+    if (have_k) {
         const float dl = -0.5f * configured_ipd();
         const float dr = +0.5f * configured_ipd();
         // Task #39. The same latched target the vertex side gets, from the
@@ -7459,9 +7380,9 @@ VkResult create_shader_module_inner(
         // fog meets a hull -- and the older volume_raymarch takes its
         // direction from member 2, so both are kept. Found by name:
         // U_volume_box_position is only in this program's modules.
-        // X4VR_FOG_RAY_PER_EYE=1 restores the per-eye patch (takes <= 348).
+        // (X4VR_FOG_RAY_PER_EYE=1 restored the per-eye patch, takes <= 348,
+        // until the knob cleanup of 2026-12-03.)
         const bool fog_ray =
-            !fog_ray_per_eye() &&
             x4vr::spv::declares_member_name(code, "U_volume_box_position");
         if (fog_ray) {
             g_fog_ray_kept++;
@@ -7628,12 +7549,9 @@ VkResult create_shader_module_inner(
     // Leaving a verified fix behind an opt-in is how it gets forgotten, and
     // that check is itself dormant unless X4VR_PIPE_INVENTORY=1 -- so every
     // take from 186 to 191 was unexamined on this axis rather than clean.
-    // X4VR_SHEAR_LIGHTS=0 still turns it off, because the old classification
-    // is what the pre-195 takes were measured under.
-    static const bool wide_camera = [] {
-        const char *s = getenv("X4VR_SHEAR_LIGHTS");
-        return !s || !*s || *s != '0';
-    }();
+    // X4VR_SHEAR_LIGHTS=0 turned it off (the pre-195 classification) until the
+    // knob cleanup of 2026-12-03.
+    constexpr bool wide_camera = true;
     // **X4's OWN bytes, not `code`.** `code` may hold `pose_code` -- the output
     // of patch_vertex_pose_rotate, swapped in above -- and that patch emits an
     // OpAccessChain into camera-block member 1 inside the vertex function,
@@ -7758,7 +7676,7 @@ VkResult create_shader_module_inner(
         // shape of failure this project has paid for most often, so the
         // asked-for-but-inactive case names the missing knob outright.
         static bool roll_said = false;
-        if (roll_stereo_enabled() && !roll_said) {
+        if (!roll_said) {
             roll_said = true;
             if (roll_on)
                 X4VR_LOG("roll stereo: ON — the eye offset turns with the "
@@ -7770,8 +7688,7 @@ VkResult create_shader_module_inner(
                 X4VR_LOG("roll stereo: ASKED FOR BUT INACTIVE — the pose "
                          "channel is down, so nothing is patched and the "
                          "disparity still goes vertical under head tilt. Add "
-                         "X4VR_POSE=1; it is NOT implied by X4VR_ROLL_STEREO "
-                         "and is absent from every run command so far");
+                         "X4VR_POSE=1");
             else
                 X4VR_LOG("roll stereo: ASKED FOR BUT REFUSED — the off-axis "
                          "affine is on, and the two are untested together, so "
@@ -7798,9 +7715,8 @@ VkResult create_shader_module_inner(
             // The roll and the head slot as on the camera-block route (take
             // 397); roll_on is already false whenever the off-axis map is on,
             // which this route also refuses to combine with it.
-            const bool mvp_rolled = roll_on && mvp_roll();
-            const bool mvp = proj_mvp() &&
-                             x4vr::spv::patch_vertex_eye_offset_mvp(
+            const bool mvp_rolled = roll_on;
+            const bool mvp = x4vr::spv::patch_vertex_eye_offset_mvp(
                                  code, kObjectSet, kObjectBinding,
                                  kObjectMvpMember, dl, KR ? &dr : nullptr,
                                  oal, oar,
@@ -7893,7 +7809,7 @@ VkResult create_shader_module_inner(
                 // 0 restores take 262's ungated behaviour for a bisect.
                 if (!x4vr::spv::patch_vertex_clip(cv, K_canvas, K_canvas_r,
                                                   ui_wgate_eps(),
-                                                  ui_wgate_perspective())) {
+                                                  /*perspective=*/true)) {
                     canvas_refuse("patch_vertex_clip declined the module");
                 } else {
                     VkShaderModuleCreateInfo cci = *ci;
@@ -9034,7 +8950,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_DestroyShaderModule(
 // newer pose than its earlier ones (depth, G-buffer). With the pose constant
 // that is invisible; with the tracked roll or a seated lean changing it every
 // frame, shadow tests on grazing surfaces flipped and whole interior lights
-// flickered (takes 391-398; X4VR_ROLL_FORCE=0 standing removed it).
+// flickered (takes 391-398; a roll forced to 0, standing, removed it).
 //
 // **1024, measured.** Take 399 ran 256 and recorded up to 94 command buffers
 // per X4 frame -- under 3 frames of ring -- with 1289 of 54871 reuses inside
@@ -9144,7 +9060,7 @@ bool pose_wanted() {
 bool pose_collided() { return g_pose.collided.load(); }
 
 bool roll_active(const OffAxisPair &oa) {
-    return roll_stereo_enabled() && pose_active() && !oa.on;
+    return pose_active() && !oa.on;
 }
 
 bool pose_active() {
@@ -9562,71 +9478,13 @@ void pose_drive_residual(float head_yaw, float head_pitch, float cmd_yaw,
         // shader only reads this member if it was patched to, and publishing
         // it either way means a run that turns the knob on mid-investigation
         // is not also turning on a code path that has never executed.
-        // **X4VR_ROLL_FORCE: drive the shear directly, head held level.**
-        //
-        // Take 215 turned the roll on, patched 300 modules, wrote the value
-        // 17513 times and changed NOTHING that Patola could see -- and could
-        // not say why, because no line carried the value. "The roll arrived as
-        // zero" and "the arithmetic is wrong" produce the same null, and this
-        // project has paid for that confusion more than for any other.
-        //
-        // So: a constant roll, independent of the head. With the head LEVEL,
-        // if the disparity visibly tilts then the shader path is alive and the
-        // fault is in the value; if nothing moves, the path is dead however
-        // many modules were patched. One run separates them.
-        static const float forced = [] {
-            const char *e = getenv("X4VR_ROLL_FORCE");
-            return e && *e ? (float)atof(e) : 0.0f;
-        }();
-        static const bool force_on = getenv("X4VR_ROLL_FORCE") != nullptr;
-
-        // **X4VR_ROLL_AB: alternate the compensation on and off, in one run.**
-        //
-        // Take 215 said the live roll does nothing; take 216, forced to 40 deg,
-        // produced a comfort null at 40 deg of left tilt and asymmetric
-        // discomfort either side of it. Both cannot be right, and the
-        // difference between them is not the code -- it is which of Patola's
-        // senses was asked. Closing one eye to compare two nearly-identical
-        // images is a weak instrument, in his own words; locating the angle
-        // where the strain STOPS is a strong one.
-        //
-        // So stop asking him to measure an angle. Alternate the fix and let
-        // him say when it feels better, holding a tilt. A null is far easier
-        // to find than a magnitude, and this is the same reason the lead's A/B
-        // lived inside one run: two takes would differ in more than the knob.
-        static const double ab = [] {
-            const char *e = getenv("X4VR_ROLL_AB");
-            return e && *e ? atof(e) : 0.0;
-        }();
-        bool ab_armed = true;
-        if (ab > 0.0) {
-            struct timespec ts {};
-            clock_gettime(CLOCK_MONOTONIC, &ts);
-            const double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-            static const double t0 = now;
-            const long phase = (long)((now - t0) / ab);
-            ab_armed = (phase & 1) != 0; // opens on the CONTROL arm
-            static long said = -1;
-            if (phase != said) {
-                said = phase;
-                X4VR_LOG("roll A/B: %s (phase %ld, %.0f s) — intent, whatever "
-                         "the shader then does with it",
-                         ab_armed ? "COMPENSATED" : "control (no compensation)",
-                         phase, ab);
-            }
-        }
-
-        // X4VR_ROLL_FORCE stays RAW -- it means "the value that lands in the
-        // buffer", which is how takes 216/218/219 were calibrated, and running
-        // it through the negation would silently move the null those three
-        // runs located. The live arm is the one that needs converting from a
-        // head angle into a shear angle, and roll_compensation_deg is where
-        // that conversion lives and is tested.
-        const float roll_used =
-            !ab_armed ? 0.0f
-                      : (force_on ? forced
-                                  : x4vr::roll_compensation_deg(head_roll));
-        const float weight_used = !ab_armed ? 1.0f : (force_on ? 1.0f : roll_weight);
+        // The head's roll, converted into the shear angle (roll_compensation_deg
+        // is where that conversion lives and is tested). X4VR_ROLL_FORCE (a
+        // constant roll, head ignored: takes 215-219's calibration) and
+        // X4VR_ROLL_AB (the compensation alternated) went in the knob cleanup
+        // of 2026-12-03.
+        const float roll_used = x4vr::roll_compensation_deg(head_roll);
+        const float weight_used = roll_weight;
         x4vr::pose_set_roll(g_pose.value, roll_used, weight_used,
                             g_ipd_scale.load(std::memory_order_relaxed));
         // Task #74, written AFTER the roll so the ordering is stated rather
@@ -9641,10 +9499,7 @@ void pose_drive_residual(float head_yaw, float head_pitch, float cmd_yaw,
             X4VR_LOG("roll: head %.2f deg, weight %.3f -> published %.2f deg "
                      "as (cos,sin)=(%.4f,%.4f)%s%s",
                      head_roll, roll_weight, roll_used * weight_used,
-                     g_pose.value.eye_ofs[0], g_pose.value.eye_ofs[1],
-                     force_on ? "  FORCED, head ignored" : "",
-                     ab > 0.0 ? (ab_armed ? "  [A/B: COMPENSATED]"
-                                          : "  [A/B: control]") : "");
+                     g_pose.value.eye_ofs[0], g_pose.value.eye_ofs[1], "", "");
     }
 }
 
@@ -11952,7 +11807,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
     // X4 falls back to it). Both end here asking for exactly one eye, so key
     // off the request itself rather than off which lever moved it.
     const VkExtent2D eye = expected_eye();
-    const bool split = g_sbs_enabled && g_active && g_sbs_split_render &&
+    const bool split = g_sbs_enabled && g_active &&
                        ci->imageExtent.width == eye.width &&
                        ci->imageExtent.height == eye.height;
     if (split)
@@ -11968,7 +11823,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
         static bool said = false;
         if (!said && g_sbs_enabled && g_active) {
             said = true;
-            const bool ok = !g_sbs_split_render || split;
+            const bool ok = split;
             X4VR_LOG("extents: X4 renders %ux%u, this run's eye is %ux%u "
                      "(from %s), the composite presents %ux%u -- %s",
                      ci->imageExtent.width, ci->imageExtent.height, eye.width,
@@ -11982,7 +11837,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
     // downstream degrades quietly into "duplicate the left half". Three runs
     // went that way before anyone asked what size X4 had actually requested.
     // Say it, with both numbers and the levers, the first time it happens.
-    if (g_sbs_enabled && g_active && g_sbs_split_render && !split) {
+    if (g_sbs_enabled && g_active && !split) {
         static bool told = false;
         if (!told) {
             told = true;
@@ -12382,7 +12237,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_GetPhysicalDeviceSurfaceCapabilitiesKHR(
     if (!next)
         return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkResult r = next(phys, surface, caps);
-    if (r != VK_SUCCESS || !g_sbs_enabled || !g_active || !g_sbs_split_render)
+    if (r != VK_SUCCESS || !g_sbs_enabled || !g_active)
         return r;
 
     // 0xFFFFFFFF means "the surface has no preferred size": the app is invited
@@ -12652,10 +12507,9 @@ bool img_doubled(VkImage im) {
     return it != g_images.end() && it->second.doubled;
 }
 
-const bool g_mv_fix_copies = [] {
-    const char *e = getenv("X4VR_MV_FIX_COPIES");
-    return !(e && *e && *e == '0');
-}();
+// Copies, blits, resolves and clears between doubled images always cover both
+// layers (X4VR_MV_FIX_COPIES=0 turned it off until the knob cleanup of
+// 2026-12-03).
 
 // Widen a one-layer region to both layers. Only when it starts at layer 0 and
 // covers exactly one: anything else is a deliberate per-layer access and must
@@ -12750,7 +12604,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdCopyImage(
     }
     std::vector<VkImageCopy> mod;
     uint32_t w = 0;
-    if (g_mv && g_mv_fix_copies && g_active && img_doubled(src) &&
+    if (g_mv && g_active && img_doubled(src) &&
         img_doubled(dst)) {
         mod.assign(regions, regions + n);
         for (auto &r : mod)
@@ -12777,7 +12631,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdBlitImage(
     }
     std::vector<VkImageBlit> mod;
     uint32_t w = 0;
-    if (g_mv && g_mv_fix_copies && g_active && img_doubled(src) &&
+    if (g_mv && g_active && img_doubled(src) &&
         img_doubled(dst)) {
         mod.assign(regions, regions + n);
         for (auto &r : mod)
@@ -12800,7 +12654,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdResolveImage(
     }
     std::vector<VkImageResolve> mod;
     uint32_t w = 0;
-    if (g_mv && g_mv_fix_copies && g_active && img_doubled(src) &&
+    if (g_mv && g_active && img_doubled(src) &&
         img_doubled(dst)) {
         mod.assign(regions, regions + n);
         for (auto &r : mod)
@@ -12826,7 +12680,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdClearColorImage(
     }
     std::vector<VkImageSubresourceRange> mod;
     uint32_t w = 0;
-    if (g_mv && g_mv_fix_copies && g_active && img_doubled(img)) {
+    if (g_mv && g_active && img_doubled(img)) {
         mod.assign(ranges, ranges + n);
         for (auto &r : mod)
             if (r.baseArrayLayer == 0 && r.layerCount == 1) {
@@ -12857,7 +12711,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdClearColorImage(
 //     Counted instead, so the image shows up by name.
 template <class Info, class Region>
 uint32_t widen2(const Info *info, std::vector<Region> &mod) {
-    if (!(g_mv && g_mv_fix_copies && g_active && img_doubled(info->srcImage) &&
+    if (!(g_mv && g_active && img_doubled(info->srcImage) &&
           img_doubled(info->dstImage)))
         return 0;
     mod.assign(info->pRegions, info->pRegions + info->regionCount);
@@ -12966,7 +12820,7 @@ VKAPI_ATTR void VKAPI_CALL x4vr_CmdClearDepthStencilImage(
     }
     std::vector<VkImageSubresourceRange> mod;
     uint32_t w = 0;
-    if (g_mv && g_mv_fix_copies && g_active && img_doubled(img)) {
+    if (g_mv && g_active && img_doubled(img)) {
         mod.assign(ranges, ranges + n);
         for (auto &r : mod)
             if (r.baseArrayLayer == 0 && r.layerCount == 1) {
@@ -16373,10 +16227,6 @@ static bool loading_panel_build() {
 // drawn is displayed after the change: what was latched in the old space's
 // coordinates re-latches. XR thread only.
 static uint64_t g_space_epoch = 0;
-// The recentres the runtime sent, counted where g_space_epoch counts them
-// (never the mod's own forward latches): X4VR_COPY_SYNC_AB=recentre turns its
-// phase at each. Written by the XR thread, read by X4's present thread too.
-static std::atomic<uint64_t> g_recentres{0};
 
 // Forward, latched by the mod itself (issue #4, 2026-11-20). The seated space's
 // forward is the runtime's: on WiVRn, wherever the headset was last recentred
@@ -16499,8 +16349,8 @@ static bool loading_panel_frame(const XrView *views) {
 // head moves, everywhere (the friend's RTX 5090; the RTX 3070 laptop, takes
 // 455-455f). Now the copy also signals a semaphore, and inside the release's
 // queue turn one empty submission makes the runtime's queue wait for it: no CPU
-// wait, and X4's frame is untouched. X4VR_COPY_SYNC=0 leaves it as it was;
-// X4VR_COPY_SYNC_AB=<s>|recentre alternates the two, blind.
+// wait, and X4's frame is untouched. (X4VR_COPY_SYNC=0 and its A/B,
+// X4VR_COPY_SYNC_AB, went in the knob cleanup of 2026-12-03.)
 struct CopyStat {
     std::atomic<uint64_t> copies{0};   // copies into the runtime's eye images
     std::atomic<uint64_t> ordered{0};  // ...that the runtime's queue waited for
@@ -16515,10 +16365,6 @@ struct CopyStat {
     }
 };
 static CopyStat g_copystat;  // the session's
-static CopyStat g_copyphase; // the A/B phase in force
-static long g_copyphase_n = -1; // X4's present thread
-static bool g_copyphase_b = false;
-static double g_copyphase_t0 = 0.0;
 
 static void copy_stat_line(const char *head, const CopyStat &c) {
     const uint64_t copies = c.copies.load(), ordered = c.ordered.load();
@@ -16533,15 +16379,6 @@ static void copy_stat_line(const char *head, const CopyStat &c) {
              (unsigned long long)ru, en ? (double)c.end_us.load() / (double)en / 1000.0 : 0.0);
 }
 
-static void copy_phase_report(const char *how) {
-    if (g_copyphase_n < 0)
-        return;
-    char head[160];
-    snprintf(head, sizeof head, "copysync: phase #%ld (%s) %s after %.0f s",
-             g_copyphase_n + 1, g_copyphase_b ? "B" : "A", how,
-             mono_now() - g_copyphase_t0);
-    copy_stat_line(head, g_copyphase);
-}
 
 // Per X4 frame, on X4's present thread, before the composite.
 static bool copy_sync_on() {
@@ -16554,78 +16391,13 @@ static bool copy_sync_on() {
         }
         return false;
     }
-    struct Mode {
-        bool off = false, ab = false, recentre = false;
-        double s = 0.0;
-    };
-    static const Mode m = [] {
-        Mode r;
-        if (!x4vr::env_on("X4VR_COPY_SYNC", true)) {
-            r.off = true;
-            return r;
-        }
-        const char *e = getenv("X4VR_COPY_SYNC_AB");
-        if (e && *e) {
-            if (!strcmp(e, "recentre") || !strcmp(e, "recenter")) {
-                r.ab = r.recentre = true;
-            } else {
-                r.s = atof(e);
-                r.ab = r.s > 0.0;
-            }
-        }
-        return r;
-    }();
     static bool said = false;
-    if (m.off || !m.ab) {
-        if (!said) {
-            said = true;
-            X4VR_LOG(m.off ? "copysync: OFF (X4VR_COPY_SYNC=0) — the runtime has its own "
-                             "queue and nothing makes it wait for the copies into its images"
-                           : "copysync: ON — the runtime has its own queue, and waits for "
-                             "each copy into its images before its own work");
-        }
-        return !m.off;
+    if (!said) {
+        said = true;
+        X4VR_LOG("copysync: ON — the runtime has its own queue, and waits for "
+                 "each copy into its images before its own work");
     }
-    static double t0 = 0.0;
-    static uint64_t rec0 = 0;
-    static long first_b = 0;
-    const double now = mono_now();
-    if (t0 == 0.0) {
-        t0 = now;
-        if (m.recentre) {
-            rec0 = g_recentres.load(std::memory_order_relaxed);
-            unsigned char bit = 0;
-            if (getrandom(&bit, 1, 0) != 1) {
-                timespec ts{};
-                clock_gettime(CLOCK_REALTIME, &ts);
-                bit = (unsigned char)(ts.tv_nsec >> 10);
-            }
-            first_b = bit & 1;
-            X4VR_LOG("copysync: A/B at each recentre from here, phase #1 is %s — A leaves "
-                     "the runtime's queue unordered with the copies, as before; B makes it "
-                     "wait for each",
-                     first_b ? "B" : "A");
-        } else {
-            X4VR_LOG("copysync: A/B every %g s from here — A leaves the runtime's queue "
-                     "unordered with the copies, as before; B makes it wait for each",
-                     m.s);
-        }
-    }
-    const long p = m.recentre ? (long)(g_recentres.load(std::memory_order_relaxed) - rec0)
-                              : (long)((now - t0) / m.s);
-    if (p != g_copyphase_n) {
-        copy_phase_report("ended");
-        g_copyphase.clear();
-        g_copyphase_n = p;
-        g_copyphase_b = (p + first_b) % 2 == 1;
-        g_copyphase_t0 = now;
-        if (m.recentre)
-            X4VR_LOG("copysync: phase #%ld — %s, after recentre %ld", p + 1,
-                     g_copyphase_b ? "B" : "A", p);
-        else
-            X4VR_LOG("copysync: phase #%ld — %s", p + 1, g_copyphase_b ? "B" : "A");
-    }
-    return g_copyphase_b;
+    return true;
 }
 
 // The runtime's queue, as the session was given it.
@@ -16664,7 +16436,7 @@ static void copy_check_in_turn(uint64_t rel, const PresentDecl &pd) {
         return;
     last = rel;
     const bool running = !g_sbs.copy_done(pd.copy_fence);
-    for (CopyStat *c : {&g_copystat, &g_copyphase}) {
+    for (CopyStat *c : {&g_copystat}) {
         c->images.fetch_add(1, std::memory_order_relaxed);
         if (running) {
             c->running.fetch_add(1, std::memory_order_relaxed);
@@ -16683,9 +16455,9 @@ static void copy_check_in_turn(uint64_t rel, const PresentDecl &pd) {
 // images (x4vr_copy_ring.hpp); once that copy has finished, the XR thread takes
 // a runtime image, copies the picture into it on the runtime's queue, and hands
 // it over at once, then builds the frame for it. X4's present thread never
-// touches the runtime's swapchain. On by default where the runtime has its own
-// queue; X4VR_COPY_RING=0 puts back rc8's way, X4VR_COPY_RING_AB=<s>|recentre
-// alternates the two, blind.
+// touches the runtime's swapchain. Always where the runtime has its own queue;
+// rc8's way (copy straight into the runtime's image, copysync making its queue
+// wait) stays for a ring that could not be built.
 struct RingStat {
     std::atomic<uint64_t> frames{0};  // X4 frames there was a runtime to send to
     std::atomic<uint64_t> copies{0};  // ...copied into one of the mod's images
@@ -16704,10 +16476,6 @@ struct RingStat {
     }
 };
 static RingStat g_ringstat;  // the session's
-static RingStat g_ringphase; // the A/B phase in force
-static long g_ringphase_n = -1; // X4's present thread
-static bool g_ringphase_b = false;
-static double g_ringphase_t0 = 0.0;
 static double g_ring_t0 = 0.0;     // when the run first asked
 static bool g_ring_asked = false;  // the run asked for it at all
 static bool g_ring_frame = false;  // this X4 frame goes through the ring (present thread)
@@ -16739,125 +16507,45 @@ static void ring_stat_line(const char *head, const RingStat &c, double secs) {
              en ? (double)c.end_us.load() / (double)en / 1000.0 : 0.0);
 }
 
-static void ring_phase_report(const char *how) {
-    if (g_ringphase_n < 0)
-        return;
-    char head[160];
-    const double secs = mono_now() - g_ringphase_t0;
-    snprintf(head, sizeof head, "copyring: phase #%ld (%s) %s after %.0f s", g_ringphase_n + 1,
-             g_ringphase_b ? "B" : "A", how, secs);
-    ring_stat_line(head, g_ringphase, secs);
-}
 
 // Per X4 frame, on X4's present thread: through the mod's images (true), or
 // straight into the runtime's with its queue waiting for the copy (rc8).
 static bool copy_ring_on() {
-    // Only where the runtime has its own queue (NVIDIA). Where it shares X4's
-    // (AMD: one graphics queue), the copy into its image is queued behind X4's
-    // own work whichever image it comes from, so the ring would add a copy and
-    // memory for nothing; and there the headset already gets its full rate
-    // (take 454, Radeon: 143 frames a second with X4 at 94).
     if (g_vr_share_queue) {
         static bool said = false;
-        if (!said && (x4vr::env_on("X4VR_COPY_RING", true) ||
-                      (getenv("X4VR_COPY_RING_AB") && *getenv("X4VR_COPY_RING_AB")))) {
+        if (!said) {
             said = true;
             X4VR_LOG("copyring: not used — the runtime shares X4's queue, so its work comes "
                      "after X4's whichever image the picture is copied from");
         }
         return false;
     }
-    struct Mode {
-        bool on = false, ab = false, recentre = false;
-        double s = 0.0;
-    };
-    static const Mode m = [] {
-        Mode r;
-        // The default since takes 455j (SteamVR) and 455k (WiVRn), blind on the
-        // RTX 3070 laptop: as smooth to the eye, all of X4's pictures handed
-        // over, and the headset's frames from ~32-50 a second back to ~85-140.
-        r.on = x4vr::env_on("X4VR_COPY_RING", true);
-        const char *e = getenv("X4VR_COPY_RING_AB");
-        if (e && *e) {
-            if (!strcmp(e, "recentre") || !strcmp(e, "recenter")) {
-                r.ab = r.recentre = true;
-            } else {
-                r.s = atof(e);
-                r.ab = r.s > 0.0;
-            }
-        }
-        const char *cs = getenv("X4VR_COPY_SYNC_AB");
-        if (r.ab && cs && *cs)
-            X4VR_LOG("copyring: X4VR_COPY_SYNC_AB is set too — two A/Bs in one run can't be "
-                     "told apart; this one decides, and copysync's runs in its A phases");
-        if ((r.on || r.ab) && ui_layer_enabled()) {
+    // Always, where the runtime has its own queue (X4VR_COPY_RING=0 and the A/B
+    // X4VR_COPY_RING_AB went in the knob cleanup of 2026-12-03) -- except beside
+    // the UI layer experiment, whose copy goes into the runtime's own swapchain.
+    static const bool on = [] {
+        if (ui_layer_enabled()) {
             X4VR_LOG("copyring: OFF — the UI layer (X4VR_UI_LAYER) is copied into the runtime's "
                      "own swapchain beside the eyes, and only the eyes go through the ring");
-            r.on = r.ab = false;
+            return false;
         }
-        return r;
+        return true;
     }();
-    g_ring_asked = m.on || m.ab;
+    g_ring_asked = on;
     if (g_ring_asked && g_ring_t0 == 0.0)
         g_ring_t0 = mono_now();
     static bool said = false;
-    if (!m.ab) {
-        if (!said) {
-            said = true;
-            X4VR_LOG(m.on ? "copyring: ON — X4's picture goes into the mod's own images, and "
-                            "once that copy has finished the XR thread copies it into the "
-                            "runtime's and hands it over"
-                          : "copyring: OFF (X4VR_COPY_RING=0) — X4's picture is copied "
-                            "straight into the runtime's image, and its queue waits (rc8)");
-        }
-        return m.on;
+    if (on && !said) {
+        said = true;
+        X4VR_LOG("copyring: ON — X4's picture goes into the mod's own images, and "
+                 "once that copy has finished the XR thread copies it into the "
+                 "runtime's and hands it over");
     }
-    static double t0 = 0.0;
-    static uint64_t rec0 = 0;
-    static long first_b = 0;
-    const double now = mono_now();
-    if (t0 == 0.0) {
-        t0 = now;
-        if (m.recentre) {
-            rec0 = g_recentres.load(std::memory_order_relaxed);
-            unsigned char bit = 0;
-            if (getrandom(&bit, 1, 0) != 1) {
-                timespec ts{};
-                clock_gettime(CLOCK_REALTIME, &ts);
-                bit = (unsigned char)(ts.tv_nsec >> 10);
-            }
-            first_b = bit & 1;
-            X4VR_LOG("copyring: A/B at each recentre from here, phase #1 is %s — A copies "
-                     "into the runtime's image and has its queue wait (rc8); B copies into "
-                     "the mod's own and hands each over once finished",
-                     first_b ? "B" : "A");
-        } else {
-            X4VR_LOG("copyring: A/B every %g s from here — A copies into the runtime's image "
-                     "and has its queue wait (rc8); B copies into the mod's own and hands "
-                     "each over once finished",
-                     m.s);
-        }
-    }
-    const long p = m.recentre ? (long)(g_recentres.load(std::memory_order_relaxed) - rec0)
-                              : (long)((now - t0) / m.s);
-    if (p != g_ringphase_n) {
-        ring_phase_report("ended");
-        g_ringphase.clear();
-        g_ringphase_n = p;
-        g_ringphase_b = (p + first_b) % 2 == 1;
-        g_ringphase_t0 = now;
-        if (m.recentre)
-            X4VR_LOG("copyring: phase #%ld — %s, after recentre %ld", p + 1,
-                     g_ringphase_b ? "B" : "A", p);
-        else
-            X4VR_LOG("copyring: phase #%ld — %s", p + 1, g_ringphase_b ? "B" : "A");
-    }
-    return g_ringphase_b;
+    return on;
 }
 
 static void ring_count(std::atomic<uint64_t> RingStat::*field, uint64_t n = 1) {
     (g_ringstat.*field).fetch_add(n, std::memory_order_relaxed);
-    (g_ringphase.*field).fetch_add(n, std::memory_order_relaxed);
 }
 
 // Under g_ring_mu: what has finished since.
@@ -17070,7 +16758,7 @@ static void ring_hand_over() {
     const auto us = (uint64_t)((mono_now() - t_written) * 1.0e6);
     ring_count(&RingStat::handed);
     ring_count(&RingStat::hold_us, us);
-    for (RingStat *c : {&g_ringstat, &g_ringphase}) {
+    for (RingStat *c : {&g_ringstat}) {
         uint64_t m = c->hold_max_us.load(std::memory_order_relaxed);
         while (us > m && !c->hold_max_us.compare_exchange_weak(m, us))
             ;
@@ -17356,11 +17044,11 @@ void vr_finish_blit() {
                                     &cw);
     }
     if (copy_fence != VK_NULL_HANDLE)
-        for (CopyStat *c : {&g_copystat, &g_copyphase})
+        for (CopyStat *c : {&g_copystat})
             c->copies.fetch_add(1, std::memory_order_relaxed);
     if (cw.sync != VK_NULL_HANDLE) {
         if (cw.ok) {
-            for (CopyStat *c : {&g_copystat, &g_copyphase})
+            for (CopyStat *c : {&g_copystat})
                 c->ordered.fetch_add(1, std::memory_order_relaxed);
         } else {
             g_sbs.runtime_sync_broken();
@@ -17433,8 +17121,7 @@ static void ipd_from_headset(float meas) {
         }
         return;
     }
-    if (!roll_stereo_enabled() || !pose_wanted() ||
-        g_offaxis_on.load(std::memory_order_relaxed)) {
+    if (!pose_wanted() || g_offaxis_on.load(std::memory_order_relaxed)) {
         if (!said) {
             said = true;
             X4VR_LOG("ipd: runtime reports %.4f m between the eyes, and the scene "
@@ -17443,7 +17130,7 @@ static void ipd_from_headset(float meas) {
                      meas, baked,
                      g_offaxis_on.load(std::memory_order_relaxed)
                          ? "the off-axis affine on"
-                         : "X4VR_POSE or X4VR_ROLL_STEREO off");
+                         : "X4VR_POSE off");
         }
         return;
     }
@@ -17715,7 +17402,6 @@ void vr_thread() {
                 g_vrs.session.frame.predictedDisplayTime >= g_vrs.session.space_change_time) {
                 space_seen = g_vrs.session.space_changes;
                 g_space_epoch++;
-                g_recentres.fetch_add(1, std::memory_order_relaxed);
                 X4VR_LOG("vr: recentred — the runtime moved the %s space (#%llu): forward is "
                          "where the head faces now, and the head's neutral points re-latch",
                          g_vrs.session.space_type == XR_REFERENCE_SPACE_TYPE_STAGE ? "STAGE"
@@ -17971,19 +17657,16 @@ void vr_thread() {
                 // or roll stereo. Asked but not up yet (start-up, teardown) is
                 // not a fault -- take 362 printed this once at start-up and
                 // the scorer failed a run that worked; it is simply skipped.
-                if (head6_enabled() && (!pose_wanted() || !roll_stereo_enabled())) {
+                if (head6_enabled() && !pose_wanted()) {
                     static bool said6 = false;
                     if (!said6) {
                         said6 = true;
-                        X4VR_LOG("head 6dof: REFUSED — it needs X4VR_POSE=1 and "
-                                 "X4VR_ROLL_STEREO (the world shaders' head "
-                                 "slot); pose %s, roll stereo %s. Nothing is "
-                                 "moved or declared",
-                                 pose_wanted() ? "asked" : "NOT ASKED",
-                                 roll_stereo_enabled() ? "on" : "OFF");
+                        X4VR_LOG("head 6dof: REFUSED — it needs X4VR_POSE=1 "
+                                 "(the world shaders' head slot); pose NOT "
+                                 "ASKED. Nothing is moved or declared");
                     }
                 }
-                if (head6_enabled() && pose_active() && roll_stereo_enabled()) {
+                if (head6_enabled() && pose_active()) {
                     const x4vr::Shared *s6 = shared_state();
                     const bool cockpit6 =
                         cv && s6 &&
@@ -18899,7 +18582,7 @@ void vr_thread() {
                                 layer_count ? declpair_in_turn : nullptr, nullptr);
             if (layer_count) {
                 const auto us = (uint64_t)((mono_now() - t_end) * 1.0e6);
-                for (CopyStat *c : {&g_copystat, &g_copyphase}) {
+                for (CopyStat *c : {&g_copystat}) {
                     c->end_n.fetch_add(1, std::memory_order_relaxed);
                     c->end_us.fetch_add(us, std::memory_order_relaxed);
                 }
@@ -19605,15 +19288,11 @@ void vr_report(const char *when) {
         snprintf(head, sizeof head, "copysync (%s)", when);
         copy_stat_line(head, g_copystat);
     }
-    if (!strcmp(when, "final"))
-        copy_phase_report("was running at the end");
     vram_report(when);
     if (g_ring_asked) {
         char head[64];
         snprintf(head, sizeof head, "copyring (%s)", when);
         ring_stat_line(head, g_ringstat, mono_now() - g_ring_t0);
-        if (!strcmp(when, "final"))
-            ring_phase_report("was running at the end");
     }
     if (g_vrs.pair_res_frames)
         X4VR_LOG("declpair residual (%s): %llu headset frame(s) compared, %llu (%.1f%%) where "
