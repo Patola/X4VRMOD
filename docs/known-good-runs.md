@@ -1588,3 +1588,17 @@ Patola: no issues, all six checks done.
 ```
 X4VR_TAKE=508 X4VR_LOG=/tmp/x4vr-take508.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 509 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** knob cleanup batch 2,
+the cursor and the HUD (1090e42's code, built as `953b337-dirty`; also the first take of 953b337, the three
+render experiments gone): their shipping behaviour fixed, the injector saying so beside its run line. The
+HUD-mouse and targeting patches in at start; steering line A drawn in 7824 frames over 8 mouse-steering
+periods with X4's line hidden, the pick ray shifted to the ring in all 8; the cursor through the canvas for
+all 16 full-screen menus, a conversation, all 11 HUD-down menus off the seat and X4's right-click menu; one
+pointer. Scored FAIL five times by two scorer defects (2ec2fb6: fog checks taking flight for fog in a
+session with no nebula -- Patola confirmed none -- and a 0.8 s map on foot judged after it closed);
+re-scored, PASS. Patola: no issues. Batch 2 complete.
+
+```
+X4VR_TAKE=509 X4VR_LOG=/tmp/x4vr-take509.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
