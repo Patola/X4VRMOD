@@ -79,7 +79,7 @@ const char *xr_status_name(XrStatus s) {
 #if X4VR_HAVE_OPENXR
 static void xr_say(void *, const char *line) { fprintf(stderr, "%s\n", line); }
 
-XrProbe xr_probe_here(bool verbose) {
+XrProbe xr_probe_here(bool verbose, bool vulkan) {
     XrProbe p;
     // The mod's own loader is beside the layer, not beside this program: with no system loader
     // the probe uses it, as X4 will.
@@ -95,6 +95,14 @@ XrProbe xr_probe_here(bool verbose) {
         p.eye_w = rt.views[0].recommendedImageRectWidth;
         p.eye_h = rt.views[0].recommendedImageRectHeight;
         p.fov_mutable = rt.fov_mutable;
+        // Here nothing holds the Vulkan loader's lock, so a runtime that creates an instance
+        // of its own to answer (SteamVR) can (issue #7).
+        std::vector<std::string> inst, dev;
+        if (vulkan && xr::vk_instance_extensions(rt, inst) && xr::vk_device_extensions(rt, dev)) {
+            p.vk_asked = true;
+            p.vk_instance = xr::join_names(inst);
+            p.vk_device = xr::join_names(dev);
+        }
     } else if (e.rfind("dlopen", 0) == 0 || e.rfind("loader would not", 0) == 0) {
         p.status = XrStatus::NoLoader;
     } else if (e.rfind("no active OpenXR runtime", 0) == 0 ||
@@ -109,7 +117,7 @@ XrProbe xr_probe_here(bool verbose) {
     return p;
 }
 #else
-XrProbe xr_probe_here(bool) {
+XrProbe xr_probe_here(bool, bool) {
     XrProbe p;
     p.status = XrStatus::Failed;
     p.detail = "built without the OpenXR headers";
@@ -125,6 +133,10 @@ std::string xr_probe_format(const XrProbe &p) {
     s += "X4VRMOD_XR_EYE=" + std::to_string(p.eye_w) + "x" + std::to_string(p.eye_h) + "\n";
     s += "X4VRMOD_XR_FOV_MUTABLE=" + std::to_string(p.fov_mutable) + "\n";
     s += "X4VRMOD_XR_DETAIL=" + one_line(p.detail) + "\n";
+    if (p.vk_asked) {
+        s += "X4VRMOD_XR_VK_INSTANCE=" + one_line(p.vk_instance) + "\n";
+        s += "X4VRMOD_XR_VK_DEVICE=" + one_line(p.vk_device) + "\n";
+    }
     return s;
 }
 
@@ -141,13 +153,24 @@ XrProbe xr_probe_parse(const std::string &text) {
     p.detail = value_of(text, "X4VRMOD_XR_DETAIL");
     sscanf(value_of(text, "X4VRMOD_XR_EYE").c_str(), "%ux%u", &p.eye_w, &p.eye_h);
     sscanf(value_of(text, "X4VRMOD_XR_FOV_MUTABLE").c_str(), "%d", &p.fov_mutable);
+    // Both or neither: one without the other is a probe that stopped between them.
+    const auto vi = values_of(text, "X4VRMOD_XR_VK_INSTANCE");
+    const auto vd = values_of(text, "X4VRMOD_XR_VK_DEVICE");
+    if (!vi.empty() && !vd.empty()) {
+        p.vk_asked = true;
+        p.vk_instance = vi.front();
+        p.vk_device = vd.front();
+    }
     if (st.empty() && p.detail.empty())
         p.detail = "the probe stopped before answering";
     return p;
 }
 
-XrProbe xr_probe_child(int timeout_ms) {
-    const ChildResult r = run_child({cli_path(), "probe", "xr"}, timeout_ms);
+XrProbe xr_probe_child(int timeout_ms, bool vulkan) {
+    std::vector<std::string> argv = {cli_path(), "probe", "xr"};
+    if (vulkan)
+        argv.push_back("--vulkan");
+    const ChildResult r = run_child(argv, timeout_ms);
     if (r.timed_out) {
         XrProbe p;
         p.status = XrStatus::TimedOut;

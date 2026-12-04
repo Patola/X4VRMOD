@@ -7,6 +7,8 @@
 #include "x4vr_i18n.hpp"
 #include "x4vr_launcher.hpp"
 
+#include "../../common/x4vr_xr_asked.hpp"
+
 #include <dirent.h>
 #include <unistd.h>
 
@@ -447,12 +449,40 @@ static const char kFlatpakSteam[] =
     "this X4 is Steam's Flatpak copy, which the mod doesn't support: it can't reach into that "
     "sandbox. Use Steam from your distribution's packages, or a GOG copy.";
 
+// Issue #7: the runtime's Vulkan extension lists, asked here in a process of our own and
+// handed to the layer, because asking them inside X4's vkCreateInstance hangs X4 on a Vulkan
+// loader older than 1.4.345 under SteamVR (common/x4vr_xr_asked.hpp). Asked on every run
+// that wants VR and has the layer; what a replayed run line carried is replaced by the
+// answer, and kept only when there is none (the layer still checks it names the runtime X4
+// gets). Not asked: status NotRun.
+static XrProbe ask_vulkan_lists() {
+    const auto is = [](const char *name, const char *value) {
+        const char *e = getenv(name);
+        return e && !strcmp(e, value);
+    };
+    if (is("X4VR_VR", "0") || is("X4VR_NO_LAYER", "1"))
+        return XrProbe{};
+    XrProbe p = xr_probe_child(10000, true);
+    if (p.status == XrStatus::Ready && p.vk_asked) {
+        setenv(xr::kAskedOfEnv, p.runtime.c_str(), 1);
+        setenv(xr::kAskedInstanceEnv, p.vk_instance.c_str(), 1);
+        setenv(xr::kAskedDeviceEnv, p.vk_device.c_str(), 1);
+    } else {
+        fprintf(stderr,
+                "x4vrmod: the VR runtime wasn't asked for its Vulkan extensions ahead of X4 "
+                "(%s%s%s), so X4's layer asks it\n",
+                xr_status_name(p.status), p.detail.empty() ? "" : ": ", p.detail.c_str());
+    }
+    return p;
+}
+
 // X4's field fitted to the headset (field.cpp), unless one is set: in the environment, or in
-// Advanced (the profile's, already in the environment). The runtime is asked which headset
-// it has only when an earlier session saw one narrower than X4's 110, so a player whose
-// headsets all need 110 or more starts exactly as before. X4VR_FOV_FITTED, the headset's
-// widest angle, says so in the session's run line (a number: the line is copied as a command).
-static void fit_field(const std::string &home) {
+// Advanced (the profile's, already in the environment). Which headset is on is used only
+// when an earlier session saw one narrower than X4's 110, so a player whose headsets all
+// need 110 or more starts exactly as before: from `asked`, ask_vulkan_lists' answer, or, if
+// that didn't ask, from a probe of its own. X4VR_FOV_FITTED, the headset's widest angle,
+// says so in the session's run line (a number: the line is copied as a command).
+static void fit_field(const std::string &home, const XrProbe &asked) {
     const auto is = [](const char *name, const char *value) {
         const char *e = getenv(name);
         return e && !strcmp(e, value);
@@ -463,7 +493,7 @@ static void fit_field(const std::string &home) {
     const std::vector<HeadsetField> past = past_fields(home);
     if (!any_narrower(past))
         return;
-    const XrProbe p = xr_probe_child(10000);
+    const XrProbe p = asked.status != XrStatus::NotRun ? asked : xr_probe_child(10000);
     if (p.status != XrStatus::Ready)
         return;
     const FovChoice c = choose_fov(past, p.system);
@@ -557,7 +587,7 @@ int run_mod(const std::string &home, const std::string &game,
         if (rt.fallback)
             setenv("XR_RUNTIME_JSON", rt.path.c_str(), 0);
     }
-    fit_field(home);
+    fit_field(home, ask_vulkan_lists());
 
     std::vector<char *> argv;
     argv.push_back(const_cast<char *>(l.launch_script.c_str()));

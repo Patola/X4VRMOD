@@ -302,6 +302,22 @@ if python3 tools/score_run.py /tmp/census-translate-teardown.log 2>&1 | grep -qE
 else
     ok "refusal line with POSE=1 -> does not FAIL the run"
 fi
+# ------------------------------------------------ issue #7: the runtime's Vulkan lists
+oldld='[  224300.000] layer   vk: the Vulkan loader is 1.4.309, older than 1.4.345: the runtime is not asked inside its lock'
+asked='[  224300.001] layer   vr: the runtime'"'"'s Vulkan extensions as `x4vrmod run` asked them of SteamVR/OpenXR before X4 started, outside the loader'"'"'s lock (issue #7): 5 for the instance, 8 for the device'
+plant_env /tmp/census-asked.log 's/X4VR_VR=1/X4VR_VR=1 X4VR_VK_EXTENSIONS_FROM=SteamVR\/OpenXR/' "$oldld" "$asked"
+want "lists handed over and used -> said, with the loader" /tmp/census-asked.log "vr  vulkan" \
+    "vulkan loader 1.4.309; the runtime's lists asked by x4vrmod run before X4 started"
+if python3 tools/score_run.py /tmp/census-asked.log 2>&1 | grep -qE "^FAIL.*another runtime"; then
+    bad "lists handed over and used -> still FAILs"
+else
+    ok "lists handed over and used -> no FAIL"
+fi
+otherrt='[  224300.001] layer   vr: the Vulkan extension lists handed over came from "Elsewhere", and the runtime here is "SteamVR/OpenXR": not using them'
+plant_env /tmp/census-asked-other.log 's/X4VR_VR=1/X4VR_VR=1 X4VR_VK_EXTENSIONS_FROM=Elsewhere/' "$otherrt"
+want "another runtime's lists handed over -> FAIL" /tmp/census-asked-other.log FAIL \
+    "handed over another runtime's Vulkan lists"
+absent "a run from before issue #7's fix -> silent" "$BASE" "vr  vulkan"
 rollline='[  224300.000] layer   roll: head 1.20 deg, weight 1.000 -> published 1.20 deg as (cos,sin)=(0.9998,0.0209)'
 plant /tmp/census-roll-level.log "$rollline"
 want "level head, roll not asked -> note, not FAIL" /tmp/census-roll-level.log roll "not exercised"

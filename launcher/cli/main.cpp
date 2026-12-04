@@ -31,7 +31,9 @@ static void usage(FILE *f) {
             "      the headset's eye distance, in metres: 0.0635 is 63.5 mm. language is the\n"
             "      window's (en, pt_BR, fr, ru, de); this command's output stays English\n"
             "  x4vrmod locate [--all]           the X4 program that would run; --all: every copy found\n"
-            "  x4vrmod probe xr [--verbose]     ask the VR runtime (always asks)\n"
+            "  x4vrmod probe xr [--verbose] [--vulkan]\n"
+            "                                   ask the VR runtime (always asks); --vulkan: its\n"
+            "                                   Vulkan extensions too\n"
             "  x4vrmod probe vulkan             what the GPUs offer\n"
             "  x4vrmod probe x4 [PATH]          X4's version and which patches fit\n"
             "  x4vrmod version\n",
@@ -360,13 +362,18 @@ int main(int argc, char **argv) {
     if (cmd == "probe" && argc >= 3) {
         const std::string what = argv[2];
         if (what == "xr") {
-            const bool verbose = argc > 3 && !strcmp(argv[3], "--verbose");
+            bool verbose = false, vulkan = false;
+            for (int i = 3; i < argc; i++) {
+                verbose |= !strcmp(argv[i], "--verbose");
+                vulkan |= !strcmp(argv[i], "--vulkan");
+            }
             // A SteamVR or Monado that isn't the default OpenXR runtime: point the loader
-            // at it, as `run` does for X4.
+            // at it, as `run` does for X4, and as there, not over one set already: `run`'s
+            // probe has to ask the runtime X4 will get.
             const ActiveRuntime rt = active_runtime(home_dir());
             if (rt.fallback)
-                setenv("XR_RUNTIME_JSON", rt.path.c_str(), 1);
-            const XrProbe p = xr_probe_here(verbose);
+                setenv("XR_RUNTIME_JSON", rt.path.c_str(), 0);
+            const XrProbe p = xr_probe_here(verbose, vulkan);
             fputs(xr_probe_format(p).c_str(), stdout);
             return p.status == XrStatus::Ready ? 0 : 2;
         }

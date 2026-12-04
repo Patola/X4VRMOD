@@ -58,6 +58,9 @@ for s in census-scorer config-fork content-fork deploy-extensions \
 done
 # On the machine's own GPU, against Monado's null compositor: skips without monado-service.
 run xr-exit timeout 300 bash tests/run-xr-exit.sh
+# Issue #7: the runtime's Vulkan lists through `x4vrmod run`, and the layer's choice (an old
+# loader's part with X4VR_OLD_VULKAN_LOADER, SteamVR's with X4VR_TEST_STEAMVR).
+run xr-asked-lists timeout 600 bash tests/run-xr-asked-lists.sh
 # X4's field fitted to the headset, through `x4vrmod run`; its last part wants Monado too.
 run launcher-fit timeout 300 bash tests/run-launcher-fit.sh
 

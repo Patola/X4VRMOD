@@ -16,7 +16,8 @@
 // XR thread's next frames. The process must end with main's status, 3; without a session it
 // prints SKIP and exits 0, having tested nothing. `quit` instead quits as X4 normally does,
 // destroying the device and the instance before returning 0: the layer's vr_shutdown ends the
-// session, and its stop at exit then finds nothing to do.
+// session, and its stop at exit then finds nothing to do. `quit second` makes another
+// program's instance first, once the session runs (tests/run-xr-asked-lists.sh).
 #include <vulkan/vulkan.h>
 
 #include <chrono>
@@ -52,6 +53,10 @@ std::string slurp(const char *path) {
 
 int main(int argc, char **argv) {
     const bool quit = argc > 1 && !strcmp(argv[1], "quit");
+    // `second`: once the session has started, another program's instance in this process, as
+    // SteamVR's client makes one when the session starts (issue #7's fix put it there). The
+    // layer must leave it as it was asked for (tests/run-xr-asked-lists.sh).
+    const bool second = argc > 2 && !strcmp(argv[2], "second");
     atexit(slow_teardown);
     const char *log = getenv("X4VR_LOG");
     if (!log || !*log) {
@@ -124,6 +129,17 @@ int main(int argc, char **argv) {
                at == std::string::npos ? "" : text.substr(at, text.find('\n', at) - at).c_str());
         fflush(stdout);
         _exit(0);
+    }
+    if (second) {
+        VkApplicationInfo other = app;
+        other.pApplicationName = "steamvr_vrclient_interop";
+        VkInstanceCreateInfo oci = ici;
+        oci.pApplicationInfo = &other;
+        VkInstance inst2;
+        CHECK(vkCreateInstance(&oci, nullptr, &inst2));
+        vkDestroyInstance(inst2, nullptr);
+        printf("test: a second instance, another program's, made and destroyed\n");
+        fflush(stdout);
     }
     if (quit) {
         printf("test: twenty frames ended; the device and the instance destroyed, then return\n");

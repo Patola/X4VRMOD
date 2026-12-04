@@ -1625,3 +1625,19 @@ SteamVR and 511 on WiVRn, so the cleanup's last steps were played on both runtim
 ```
 X4VR_TAKE=511 X4VR_LOG=/tmp/x4vr-take511.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 512 (desktop: Steam Frame through SteamVR), 2816, no upscaler (2026-12-04):** issue #7's fix,
+with X4 itself on the Vulkan loader Debian 13 ships (1.4.309, built from Khronos's tag into
+`/tmp/x4vr-vulkan-1.4.309`), whose lock hung X4 under SteamVR for the reporter. The fix's first version
+(`79b2537-dirty`): `x4vrmod run` asked SteamVR for its two Vulkan lists before X4 started ("5 for the
+instance, 8 for the device") and the layer used them. X4 came up, 16830 headset frames, all submitted, and
+quit cleanly. Walking, piloting, the right-click menu, the map, and fog (1626 marches of our clouds,
+278794 draws of X4's nebula cards removed). PASS; Patola: everything worked. The log showed one thing to
+change, made before the commit: SteamVR's own Vulkan instance, now made when the session starts instead
+of inside X4's, got the runtime's extensions merged in (none added). Only X4's own instance gets them since.
+The harness had reproduced the hang first: the layer from before the fix, on the same loader, stopped at
+`xr: wants Vulkan` for good (`tests/run-xr-asked-lists.sh`).
+
+```
+LD_LIBRARY_PATH=/tmp/x4vr-vulkan-1.4.309 X4VR_TAKE=512 X4VR_LOG=/tmp/x4vr-take512.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```

@@ -181,12 +181,18 @@ struct XrProbe {
     std::string runtime, system, detail;
     unsigned eye_w = 0, eye_h = 0;
     int fov_mutable = -1; // the runtime lets X4's field be declared: 1, 0, or -1 unsaid
+    // `--vulkan` only: the Vulkan extensions the runtime needs in X4's instance and device,
+    // space-separated, for `run` to hand to the layer (issue #7, x4vr::xr::AskedLists).
+    bool vk_asked = false;
+    std::string vk_instance, vk_device;
 };
 // In this process: what `x4vrmod probe xr` runs. Instance, xrGetSystem, view
-// sizes, destroy. No session.
-XrProbe xr_probe_here(bool verbose);
+// sizes, destroy. No session. With `vulkan`, the runtime's two Vulkan extension
+// lists as well: SteamVR creates a Vulkan instance to answer, so not for the
+// checklist's polling.
+XrProbe xr_probe_here(bool verbose, bool vulkan = false);
 // As a child, through the x4vrmod next to this program.
-XrProbe xr_probe_child(int timeout_ms);
+XrProbe xr_probe_child(int timeout_ms, bool vulkan = false);
 std::string xr_probe_format(const XrProbe &p);
 XrProbe xr_probe_parse(const std::string &text);
 

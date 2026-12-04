@@ -15587,6 +15587,11 @@ struct VrState {
     VkDevice dev = VK_NULL_HANDLE;
     InstanceData inst;
     bool pending = false;
+    // Issue #7: the runtime's device extensions, as `x4vrmod run` asked them before X4
+    // started (x4vr::xr::AskedLists), when X4's instance took its list from there too.
+    // X4's thread only, in vkCreateInstance and vkCreateDevice.
+    bool asked_ahead = false;
+    std::vector<std::string> asked_device;
 
     // Task #38. The swapchain is created lazily on X4's present thread,
     // because its shape comes from the eye image and that does not exist until
@@ -15830,6 +15835,101 @@ bool vr_open_runtime() {
         return false;
     }
     return true;
+}
+
+// The Vulkan loader's own version, from vkEnumerateInstanceVersion. That call takes no
+// lock of the loader's (read in 1.3.239, 1.3.275 and 1.4.309), so it may be made from inside
+// X4's vkCreateInstance, as SteamVR makes the like of it. Found by name: X4 links the
+// loader, so it is in the global scope. 0 = not known.
+static uint32_t vk_loader_version() {
+    auto fn = (PFN_vkEnumerateInstanceVersion)dlsym(RTLD_DEFAULT, "vkEnumerateInstanceVersion");
+    void *h = nullptr;
+    if (!fn && (h = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_NOLOAD)))
+        fn = (PFN_vkEnumerateInstanceVersion)dlsym(h, "vkEnumerateInstanceVersion");
+    uint32_t v = 0;
+    if (!fn || fn(&v) != VK_SUCCESS)
+        v = 0;
+    if (h)
+        dlclose(h);
+    return v;
+}
+
+// Issue #7, and x4vr_xr_asked.hpp for the whole of it: may the runtime be asked about
+// Vulkan from inside X4's vkCreateInstance and vkCreateDevice, where the loader holds its
+// lock? On a loader older than 1.4.345, no: a runtime that creates an instance of its own
+// to answer (SteamVR) hangs X4 there, before its window opens. A loader of unknown version
+// is asked as before this check existed.
+static bool vr_may_ask_inside(uint32_t loader) {
+    return !loader || x4vr::xr::loader_lock_reentrant(loader);
+}
+
+// X4's own instance, not another made in its process. SteamVR's client makes one
+// ("steamvr_vrclient_interop"), and since issue #7's fix it does so when the session starts,
+// no longer from inside X4's vkCreateInstance, where the re-entry guard used to pass it
+// through untouched (take 512 merged the runtime's extensions into it). app_is_target can't
+// tell the two apart: for any name but X4's it falls back to the executable, which is X4 for
+// both. An instance is X4's if it has X4's name (X4VR_APP's, if set), or no name at all.
+static bool instance_is_x4s_own(const char *app_name) {
+    if (!app_name)
+        return true;
+    const char *e = getenv("X4VR_APP");
+    return !strcmp(app_name, e ? e : "X4");
+}
+
+static void vr_refuse_for_the_loader(uint32_t loader, const char *why) {
+    X4VR_LOG("vr: NO SESSION THIS RUN — %s, and this Vulkan loader, %u.%u.%u, is older than "
+             "1.4.345: a runtime asked for them inside X4's vkCreateInstance can hang X4 there "
+             "for good (SteamVR does; issue #7). Start X4 with x4vrmod run (the launcher's "
+             "Play, or Steam's launch options), which asks the runtime before X4 starts; or "
+             "update the Vulkan loader (libvulkan1 on Debian and Ubuntu) to 1.4.345 or later. "
+             "X4 continues flat.",
+             why, VK_API_VERSION_MAJOR(loader), VK_API_VERSION_MINOR(loader),
+             VK_API_VERSION_PATCH(loader));
+}
+
+// What X4's instance needs from the runtime: the list `x4vrmod run` asked before X4
+// started, when it was this same runtime that answered; else asked here, if this loader
+// lets a runtime answer from inside vkCreateInstance. false: no session this run, and the
+// log says why. Called with the runtime open, from x4vr_CreateInstance.
+static bool vr_instance_extensions(const x4vr::xr::AskedLists &asked, uint32_t loader,
+                                   std::vector<std::string> &need) {
+    const char *name = g_vrs.rt.runtime_name;
+    if (asked.present && asked.from == name) {
+        need = asked.instance;
+        g_vrs.asked_device = asked.device;
+        g_vrs.asked_ahead = true;
+        X4VR_LOG("vr: the runtime's Vulkan extensions as `x4vrmod run` asked them of %s "
+                 "before X4 started, outside the loader's lock (issue #7): %zu for the "
+                 "instance, %zu for the device",
+                 name, asked.instance.size(), asked.device.size());
+        return true;
+    }
+    if (asked.present)
+        X4VR_LOG("vr: the Vulkan extension lists handed over came from \"%s\", and the "
+                 "runtime here is \"%s\": not using them",
+                 asked.from.c_str(), name);
+    if (!vr_may_ask_inside(loader)) {
+        vr_refuse_for_the_loader(loader, "the Vulkan extension lists handed over are another "
+                                         "runtime's");
+        return false;
+    }
+    if (!x4vr::xr::vk_instance_extensions(g_vrs.rt, need)) {
+        X4VR_LOG("vr: NO SESSION THIS RUN — the runtime would not list its "
+                 "required Vulkan instance extensions");
+        return false;
+    }
+    return true;
+}
+
+// The same for X4's device: from x4vr_CreateDevice, with the runtime open. Asked here only
+// when the instance's list was (vr_instance_extensions has already refused a loader that
+// can't take it).
+static bool vr_device_extensions(std::vector<std::string> &need) {
+    if (g_vrs.asked_ahead) {
+        need = g_vrs.asked_device;
+        return true;
+    }
+    return x4vr::xr::vk_device_extensions(g_vrs.rt, need);
 }
 
 void vr_report(const char *when); // defined below; the loop ticks through it
@@ -19273,21 +19373,36 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateInstance(
                      "untouched; X4's own still gets the merge.");
         }
     }
-    if (vr_depth == 1 && target && vr_open_runtime()) {
-        std::vector<std::string> need;
-        if (x4vr::xr::vk_instance_extensions(g_vrs.rt, need)) {
-            vr_ci = *ci;
-            vr_ci.ppEnabledExtensionNames =
-                vr_merge_extensions(ci->ppEnabledExtensionNames,
-                                    ci->enabledExtensionCount, need,
-                                    vr_ext_store, vr_ext_names, "instance");
-            vr_ci.enabledExtensionCount = (uint32_t)vr_ext_names.size();
-            use = &vr_ci;
-            via_runtime = true;
-        } else {
-            X4VR_LOG("vr: NO SESSION THIS RUN — the runtime would not list its "
-                     "required Vulkan instance extensions");
-            x4vr::xr::runtime_close(g_vrs.rt);
+    // Issue #7: the lists `x4vrmod run` asked before X4 started, or, without them, the
+    // loader's version, which says whether the runtime may be asked here. Without the lists,
+    // a loader that would hang on it never gets the runtime opened. X4's own instance only:
+    // the runtime's own, made later in X4's process, is built from its own struct.
+    if (vr_depth == 1 && target && g_vr && instance_is_x4s_own(app_name)) {
+        const x4vr::xr::AskedLists asked = x4vr::xr::asked_lists_from_env();
+        const uint32_t loader = vk_loader_version();
+        X4VR_LOG("vk: the Vulkan loader is %u.%u.%u%s", VK_API_VERSION_MAJOR(loader),
+                 VK_API_VERSION_MINOR(loader), VK_API_VERSION_PATCH(loader),
+                 !loader ? " (not known: vkEnumerateInstanceVersion didn't answer)"
+                 : x4vr::xr::loader_lock_reentrant(loader)
+                     ? ""
+                     : ", older than 1.4.345: the runtime is not asked inside its lock");
+        if (!asked.present && !vr_may_ask_inside(loader)) {
+            vr_refuse_for_the_loader(loader, "x4vrmod run handed over no Vulkan extension "
+                                             "lists");
+        } else if (vr_open_runtime()) {
+            std::vector<std::string> need;
+            if (vr_instance_extensions(asked, loader, need)) {
+                vr_ci = *ci;
+                vr_ci.ppEnabledExtensionNames =
+                    vr_merge_extensions(ci->ppEnabledExtensionNames,
+                                        ci->enabledExtensionCount, need,
+                                        vr_ext_store, vr_ext_names, "instance");
+                vr_ci.enabledExtensionCount = (uint32_t)vr_ext_names.size();
+                use = &vr_ci;
+                via_runtime = true;
+            } else {
+                x4vr::xr::runtime_close(g_vrs.rt);
+            }
         }
     }
 #endif
@@ -19613,7 +19728,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateDevice(
                 inst = it->second;
         }
         std::vector<std::string> need;
-        if (!x4vr::xr::vk_device_extensions(g_vrs.rt, need)) {
+        if (!vr_device_extensions(need)) {
             X4VR_LOG("vr: NO SESSION THIS RUN — the runtime would not list its "
                      "required Vulkan device extensions");
             x4vr::xr::runtime_close(g_vrs.rt);

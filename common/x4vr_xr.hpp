@@ -34,6 +34,8 @@
 #define XR_USE_GRAPHICS_API_VULKAN
 #include <vulkan/vulkan.h>
 
+#include "x4vr_xr_asked.hpp"
+
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_reflection.h>
@@ -668,25 +670,8 @@ inline XrResult graphics_device(Runtime &rt, VkInstance vk,
 // vkGetInstanceProcAddr, i.e. the loader's public one. Everything stays in the
 // space the runtime will actually use.
 //
-// The extension names come back space-separated in a single buffer.
-inline bool split_names(const char *s, std::vector<std::string> &out) {
-    out.clear();
-    if (!s)
-        return false;
-    std::string cur;
-    for (; *s; s++) {
-        if (*s == ' ') {
-            if (!cur.empty())
-                out.push_back(cur);
-            cur.clear();
-        } else {
-            cur += *s;
-        }
-    }
-    if (!cur.empty())
-        out.push_back(cur);
-    return true;
-}
+// The extension names come back space-separated in a single buffer: split_names, in
+// x4vr_xr_asked.hpp with the rest of what the launcher shares without OpenXR.
 
 inline bool vk_instance_extensions(Runtime &rt, std::vector<std::string> &out) {
     out.clear();
@@ -721,6 +706,7 @@ inline bool vk_device_extensions(Runtime &rt, std::vector<std::string> &out) {
         return false;
     return split_names(buf.data(), out);
 }
+
 
 // The handle the graphics binding MUST carry: Monado compares the binding's
 // physicalDevice against this one and fails the session if they differ.

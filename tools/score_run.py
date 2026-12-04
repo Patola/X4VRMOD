@@ -1458,6 +1458,27 @@ def main(path):
             print(f"vr  runtime \"{rt_name}\" session={session} "
                   f"focused={focused} frames={frames} located={located} "
                   f"submitted={submitted}")
+            # Issue #7: the Vulkan loader, and where the runtime's Vulkan extension lists came
+            # from: `x4vrmod run`, which asks them before X4 starts, or the runtime asked
+            # inside X4's vkCreateInstance, which hangs X4 under SteamVR on a loader older than
+            # 1.4.345. Lists handed over from another runtime than X4 got mean the launcher's
+            # probe and X4 disagreed about which runtime: gate on the run asking (its line
+            # carries them).
+            m_ld = re.search(r"vk: the Vulkan loader is (\d+\.\d+\.\d+)", text)
+            used_lists = "as `x4vrmod run` asked them of" in text
+            handed = bool(run and "X4VR_VK_EXTENSIONS_FROM=" in run)
+            if m_ld or handed:
+                how = ("asked by x4vrmod run before X4 started" if used_lists
+                       else "asked inside X4's vkCreateInstance"
+                       if any("vr: instance extensions — " in ln for ln in lines)
+                       else "not asked")
+                print(f"vr  vulkan loader {m_ld.group(1) if m_ld else '(not logged)'}; "
+                      f"the runtime's lists {how}")
+            other = next((ln.split("vr: ", 1)[1] for ln in lines
+                          if "Vulkan extension lists handed over came from" in ln), None)
+            if handed and other:
+                fails.append("x4vrmod run handed over another runtime's Vulkan lists "
+                             f"than X4 got (issue #7's fix): {other}")
             if not session:
                 why = next((ln.split("NO SESSION THIS RUN — ", 1)[1]
                             for ln in lines if "NO SESSION THIS RUN" in ln),

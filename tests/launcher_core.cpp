@@ -12,6 +12,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../common/x4vr_xr_asked.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -363,6 +365,39 @@ static void test_child() {
     check(r.timed_out && ms1 < 5000, "child: closing stdout and hanging also times out");
 }
 
+// Issue #7: the lists `x4vrmod run` hands to the layer, and the loader that needs them.
+static void test_asked_lists() {
+    namespace xr = x4vr::xr;
+    unsetenv(xr::kAskedOfEnv);
+    unsetenv(xr::kAskedInstanceEnv);
+    unsetenv(xr::kAskedDeviceEnv);
+    check(!xr::asked_lists_from_env().present, "asked: none handed over");
+    setenv(xr::kAskedOfEnv, "SteamVR/OpenXR", 1);
+    setenv(xr::kAskedInstanceEnv, "VK_KHR_a  VK_KHR_b", 1);
+    check(!xr::asked_lists_from_env().present, "asked: the device list missing, so none");
+    setenv(xr::kAskedDeviceEnv, "", 1);
+    xr::AskedLists a = xr::asked_lists_from_env();
+    check(a.present && a.from == "SteamVR/OpenXR" && a.instance.size() == 2 &&
+              a.instance[1] == "VK_KHR_b" && a.device.empty(),
+          "asked: the runtime, a list split as OpenXR's, an empty list as an answer");
+    setenv(xr::kAskedOfEnv, "", 1);
+    check(!xr::asked_lists_from_env().present, "asked: no runtime named, so none");
+    unsetenv(xr::kAskedOfEnv);
+    unsetenv(xr::kAskedInstanceEnv);
+    unsetenv(xr::kAskedDeviceEnv);
+    check(xr::join_names({"VK_KHR_a", "VK_KHR_b"}) == "VK_KHR_a VK_KHR_b" &&
+              xr::join_names({}).empty(),
+          "asked: joined as OpenXR gives them");
+    // The fix is 5ee27b30c0, first released in 1.4.345; Debian 13 has 1.4.309.
+    check(!xr::loader_lock_reentrant(VK_MAKE_API_VERSION(0, 1, 4, 309)) &&
+              !xr::loader_lock_reentrant(VK_MAKE_API_VERSION(0, 1, 4, 344)) &&
+              !xr::loader_lock_reentrant(VK_MAKE_API_VERSION(0, 1, 3, 999)) &&
+              xr::loader_lock_reentrant(VK_MAKE_API_VERSION(0, 1, 4, 345)) &&
+              xr::loader_lock_reentrant(VK_MAKE_API_VERSION(0, 1, 4, 363)) &&
+              xr::loader_lock_reentrant(VK_MAKE_API_VERSION(0, 1, 5, 0)),
+          "asked: the loader's lock is re-entrant from 1.4.345");
+}
+
 static void test_probes_format() {
     XrProbe p;
     p.status = XrStatus::Ready;
@@ -385,6 +420,16 @@ static void test_probes_format() {
           "xr: a probe that died says so, and isn't taken for ready");
     p.detail = "two\nlines";
     check(xr_probe_parse(xr_probe_format(p)).detail == "two lines", "xr: a value stays one line");
+    // Issue #7: the runtime's Vulkan lists, only when asked, and both or neither.
+    check(!xr_probe_parse(xr_probe_format(p)).vk_asked, "xr: no Vulkan lists unless asked");
+    p.vk_asked = true;
+    p.vk_instance = "VK_KHR_external_memory_capabilities VK_KHR_external_fence_capabilities";
+    p.vk_device = "";
+    q = xr_probe_parse(xr_probe_format(p));
+    check(q.vk_asked && q.vk_instance == p.vk_instance && q.vk_device.empty(),
+          "xr: the Vulkan lists survive, an empty one as an answer");
+    check(!xr_probe_parse("X4VRMOD_XR_STATUS=ready\nX4VRMOD_XR_VK_INSTANCE=VK_KHR_a\n").vk_asked,
+          "xr: one Vulkan list without the other is a probe that stopped, not an answer");
 
     VulkanProbe v;
     v.ok = true;
@@ -1666,6 +1711,7 @@ int main() {
     test_elf();
     test_child();
     test_probes_format();
+    test_asked_lists();
     test_runtime_file();
     test_library_version();
     test_layout();

@@ -89,6 +89,7 @@ first six (`launch/defaults.conf`'s debug level).
 | `X4VR_NO_CONFIG`, `X4VR_NO_INJECT`, `X4VR_NO_LAYER` | run without a component, to tell which one a problem is in |
 | `X4VR_APP` | X4's application name, which the layer recognises X4 by, should X4 ever rename it |
 | `X4VR_X11`, `X4VR_SDL_DRIVER`, `X4VR_DECORATED`, `X4VR_FOSSILIZE` | the window system and the Vulkan layer chain, for a machine that needs them |
+| `X4VR_VK_EXTENSIONS_FROM`, `X4VR_VK_INSTANCE_EXTENSIONS`, `X4VR_VK_DEVICE_EXTENSIONS` | not settings: the runtime's Vulkan extension lists and which runtime gave them. `x4vrmod run` asks for them before X4 starts and the layer uses them, because asking from inside X4's `vkCreateInstance` hangs X4 under SteamVR on a Vulkan loader older than 1.4.345 (issue #7; `common/x4vr_xr_asked.hpp`) |
 
 The launch script's three experiments (`X4VR_ZEROVRAM`, another workaround for the AMD blocks;
 `X4VR_ONE_EYE`, a one-eye render mode; `X4VR_WINDOWS_FULLSCREEN`, a gamescope option from
