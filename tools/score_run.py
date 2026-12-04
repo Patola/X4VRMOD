@@ -5705,6 +5705,27 @@ def main(path):
         fails.append("fog probe: asked for, and the layer printed no fog probe line (a build "
                      "without it)")
 
+    # **Was there fog to act on at all?** (take 509, 2026-12-04: a session spent
+    # outside any nebula failed four fog checks that only ever assumed "in flight"
+    # meant "in fog".) Three independent signs that X4 had volumetric fog in the
+    # scene: it ran its fog-volume preparation (volume_base/volume_point, skipped
+    # or run), it created its fog walk (recognised and replaced, or its own
+    # pipelines made), or it drew its nebula material. All three would have to
+    # break together for a broken recogniser to pass as "no fog".
+    _prep = re.findall(r"fog prep final: X4's preparation for its fog — \d+ module\(s\), \d+ "
+                       r"pipeline\(s\); skipped base (\d+), point (\d+), shad \d+; run base "
+                       r"(\d+), point (\d+), shad \d+", text)
+    _walk_pipes = re.findall(r"X4's own walk pipelines (\d+) made beside ours", text)
+    _neb = re.findall(r"fog cards (?:first present|final): off — (\d+) draw\(s\) of X4's nebula "
+                      r"material", text)
+    fog_scene = (
+        (bool(_prep) and sum(int(x) for x in _prep[-1]) > 0)
+        or bool(re.search(r"fog march: X4's volume_walk .*replaced by our march", text))
+        or (bool(_walk_pipes) and int(_walk_pipes[-1]) > 0)
+        or (bool(_neb) and int(_neb[-1]) > 0)
+        # logs from before the preparation line: never call them fog-free
+        or not _prep)
+
     # X4's nebula cards removed (X4VR_FOG_CARDS=off, after take 474).
     fco = re.findall(r"fog cards (?:first present|final): off — (\d+) draw\(s\) of X4's camera-turned cards "
                      r"removed \(farther than 50 m\), (\d+) kept as nearer, (\d+) seen before learned", text)
@@ -5736,7 +5757,10 @@ def main(path):
                   f"{nref} refused")
             if "headlook write: ARMED" in text and int(nfx) == 0 and int(bym) > 0:
                 fails.append("fog cards: =fix, in flight, and no card was turned (all refused)")
-        if "headlook write: ARMED" in text:
+        if "headlook write: ARMED" in text and not fog_scene:
+            print("fogcards not exercised: X4 had no volumetric fog in this session (no fog "
+                  "preparation, no fog walk, no nebula material)")
+        elif "headlook write: ARMED" in text:
             if int(bym) == 0 and int(bys) == 0:
                 fails.append("fog cards: off, in flight, and no card was removed (X4 drew no "
                              "nebula material, or none was read)")
@@ -5790,6 +5814,9 @@ def main(path):
                           r"own walk pipelines (\d+) made beside ours, (\d+) failed; our objects (made|NOT "
                           r"made); setup (sent|NOT sent)", text)
         flying = "headlook write: ARMED" in text
+        if flying and not fog_scene:
+            print("fogmarch not exercised: X4 had no volumetric fog in this session (no fog "
+                  "preparation, no fog walk, no nebula material) — a session outside nebulae")
         if not mfin:
             fails.append("fog march: asked for, and the layer printed no fog march line (a build "
                          "without it)")
@@ -5811,12 +5838,13 @@ def main(path):
             elif msetup != "sent":
                 fails.append("fog march: its one-time setup was never submitted: X4's blend read "
                              "an uninitialised volume")
-            if not re.search(r"fog march: X4's volume_walk .*replaced by our march", text):
+            if fog_scene and not re.search(r"fog march: X4's volume_walk .*replaced by our march",
+                                           text):
                 fails.append("fog march: X4's volume_walk was not replaced (the log says why)")
-            if int(mpat) == 0:
+            if fog_scene and int(mpat) == 0:
                 fails.append("fog march: X4's fog blend was never patched: our march ran, and "
                              "nothing showed it")
-            if flying and int(md) == 0 and (not ab or ours_phases & {"A", "B"}):
+            if flying and fog_scene and int(md) == 0 and (not ab or ours_phases & {"A", "B"}):
                 fails.append("fog march: in flight, and our march was never dispatched")
             if flying and ab and "V" in ours_phases and int(mpipes) > 0 and int(mx4) == 0:
                 fails.append("fog march: the vanilla phase never ran X4's own walk")
@@ -6307,7 +6335,9 @@ def main(path):
             end = hm_close.get(int(n))
             dur = f"{end - t:5.1f} s" if end is not None else "  open at exit"
             reached = any(t - 0.05 <= x <= t + 1.0 for x in ca_cen_on)
-            k, why = _canvas_at(t + 1.0)
+            # Inside the period, never after it (take 509: the map open on
+            # foot for 0.8 s read the OFF that followed it).
+            k, why = _canvas_at(min(t + 1.0, end - 0.01) if end is not None else t + 1.0)
             full = k == "ON" and not why
             delay = (None if reached or k == "ON" else
                      late_without_frames(t, 1.0, ca_cen_on, end))

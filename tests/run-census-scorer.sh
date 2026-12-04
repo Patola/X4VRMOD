@@ -2469,6 +2469,17 @@ want "fog march: unpatched blend drawn -> FAIL" /tmp/census-march-swap.log "FAIL
 mpipe_twin='[  99800.040] layer   fog march: a pipeline with X4'"'"'s fog blend gets fragment module SWAPPED (the patched one or its twin)'
 { mbase; printf '%s\n' "$mrep" "$mpipe_twin" "$mv" "$ma" "$(mfin 5000 4000 3 made sent)"; } > /tmp/census-march-twin.log
 absent "fog march: its twin drawn -> no FAIL" /tmp/census-march-twin.log "FAIL .*fog march"
+# Take 509: a session outside any nebula -- X4 made no fog walk, ran no fog-volume
+# preparation, drew no nebula material -- is not exercised, not failed; the same
+# march numbers with X4's preparation running still fail.
+mfin0='[  99900.050] layer   fog march final: 0 dispatch(es) of our march (704x704 rays, 16 depths), 0 of X4'"'"'s own walk (the vanilla phase); X4'"'"'s fog blend patched in 0 module(s), 0 refused; X4'"'"'s own walk pipelines 0 made beside ours, 0 failed; our objects made; setup sent'
+mprep() { echo "[  99900.060] layer   fog prep final: X4's preparation for its fog — 1 module(s), 1 pipeline(s); skipped base $1, point $2, shad 0; run base 0, point 0, shad 3000"; }
+nbase() { sed 's/env: run = /env: run = X4VR_NEBULA=volumetric /' "$BASE"; printf '%s\n' "$farm"; }
+{ nbase; printf '%s\n' "$mfin0" "$(mprep 0 0)"; } > /tmp/census-march-nofog.log
+want "fog march: no fog in the session -> not exercised" /tmp/census-march-nofog.log fogmarch "not exercised: X4 had no volumetric fog in this session"
+absent "fog march: no fog in the session -> no FAIL" /tmp/census-march-nofog.log "FAIL .*fog march"
+{ nbase; printf '%s\n' "$mfin0" "$(mprep 500 9000)"; } > /tmp/census-march-fognodisp.log
+want "fog march: X4 prepared fog, ours never ran -> FAIL" /tmp/census-march-fognodisp.log "FAIL|  - " "our march was never dispatched"
 { mbase; printf '%s\n' "$mrep" "$mpipe" "$mv" "$ma"; } > /tmp/census-march-silent.log
 want "fog march: no final line -> FAIL" /tmp/census-march-silent.log "FAIL|  - " "printed no fog march line"
 # Take 487: the phases asked for and never switched -- no phase line at all.
