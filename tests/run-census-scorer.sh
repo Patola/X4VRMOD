@@ -1363,6 +1363,14 @@ plant /tmp/census-cur-always.log "$caon"
 want "cursor/HUD: the line asks for the HUD mouse (no patch -> FAIL)" /tmp/census-cur-always.log "FAIL|  - " "the patch was never reported PATCHED"
 absent "cursor/HUD: without it, nothing is asked" "$BASE" "FAIL  .*never reported PATCHED"
 
+# ------------------------------------------ csmfit: a constant since 2026-12-04
+# X4VR_CSM_COVER left the run line; the injector's "asked" line is the intent.
+grep -qF '"csmfit: asked — coverage %.3f, a constant since the knob cleanup "' injector/x4vr_inject.cpp \
+    && ok "csmfit: the planted asked line matches the injector's" \
+    || bad "csmfit: the injector's asked line changed — replant below"
+plant /tmp/census-cf-asked.log '[  999960.000] inject  csmfit: asked — coverage 0.663, a constant since the knob cleanup of 2026-12-04'
+want "csmfit: asked, never patched -> FAIL" /tmp/census-cf-asked.log "FAIL|  - " "no PATCHED line"
+
 # ------------------------------------------ footlevel: on foot the body kept level
 flfmt=1
 for frag in '"footlevel (periodic): %llu move(s), %llu settled, %.1f deg moved in "' \

@@ -4405,7 +4405,10 @@ def main(path):
     # 0 is the largest sx among the orthographic blocks, which are the ones
     # whose shadow inverse is never maintained (inv_uj miss > 0; the picture's
     # blocks read miss 0). An arm is judged by that, not by what was written.
-    cf_asked = bool(re.search(r"\bX4VR_CSM_COVER=\S+", run or ""))
+    # Since the knob cleanup of 2026-12-04 the coverage is a constant, and the
+    # injector says it asked.
+    cf_asked = bool(re.search(r"\bX4VR_CSM_COVER=\S+", run or "")) or \
+        "csmfit: asked — coverage" in text
     cf_patched = re.search(r"csmfit: PATCHED — .*?coverage ([\d.]+)", text)
     cf_refused = re.search(r"csmfit: REFUSED — (.*?)\. X4's", text)
     cf_ab = bool(re.search(r"\bX4VR_CSM_AB=[1-9]", run or ""))
@@ -9282,12 +9285,19 @@ def main(path):
         # the lag, and it persists at near-zero head rate — exactly the shape
         # that drags a regression. Read from the run line so a take with the
         # clamp extension enabled measures against the limits it actually used.
-        def limit_of(name, dflt):
-            m = re.search(name + r"=(\d+(?:\.\d+)?)", run or "")
-            return float(m.group(1)) if m else dflt
+        # Since the knob cleanup of 2026-12-04 the limits are no longer in the
+        # run line; the injector logs the ones it set.
+        lim_log = re.search(r"headlook: servo limits yaw=([\d.]+) pitch=([\d.]+) deg",
+                            text)
 
-        ylim = limit_of("X4VR_HEADLOOK_YAW_LIMIT", 65.0)
-        plim = limit_of("X4VR_HEADLOOK_PITCH_LIMIT", 35.0)
+        def limit_of(name, dflt, idx):
+            m = re.search(name + r"=(\d+(?:\.\d+)?)", run or "")
+            if m:
+                return float(m.group(1))
+            return float(lim_log.group(idx)) if lim_log else dflt
+
+        ylim = limit_of("X4VR_HEADLOOK_YAW_LIMIT", 65.0, 1)
+        plim = limit_of("X4VR_HEADLOOK_PITCH_LIMIT", 35.0, 2)
         usable = [(float(t), int(a), float(hy), float(hp), float(xy), float(xp))
                   for t, a, v, st, cm, hy, hp, xy, xp in lag
                   if v == "cockpit" and st == "1" and cm == "1"

@@ -157,7 +157,7 @@
 #                         let gl_ViewIndex pick, so one multiview draw
 #                         produces two different eyes. Uses the same
 #                         make_eye_shear derivation as the one-eye X4VR_EYE
-#                         path, with X4VR_IPD / X4VR_PROJ_SX / X4VR_PROJ_NEAR.
+#                         path, with X4VR_IPD and the layer's assumed sx/near.
 #   X4VR_VR=1             task #34: bring an OpenXR session up on X4's own
 #                         instance, device and queue. OFF by default.
 #                         The extensions the runtime needs (external_memory_fd,
@@ -466,9 +466,9 @@ fi
 # X4VR_EXTENSIONS=1: deploy OUR extension (extension/x4vrmod in the repo) into
 # X4's folder when the installed copy differs, and let the injector enable it
 # for this session only through its content.xml fork -- vanilla's content.xml
-# is never written. A modified game is allowed since 2026-09-26. Pair with
-# X4VR_HEADLOOK_YAW_LIMIT=180 X4VR_HEADLOOK_PITCH_LIMIT=75, or head-look's own
-# servo stops at 65/35 whatever the extension allows.
+# is never written. A modified game is allowed since 2026-09-26. Head-look
+# follows the extension's 180/75 on its own: the injector sets them whenever
+# the extension is in force.
 if [[ "${X4VR_EXTENSIONS:-0}" == 1 ]]; then
     if [[ -z "$GAME" ]]; then
         echo "x4vr-launch: WARNING no X4 among the arguments — extension not" \
@@ -476,10 +476,6 @@ if [[ "${X4VR_EXTENSIONS:-0}" == 1 ]]; then
     elif ! "$ROOT/launch/deploy-extensions.sh" "$(dirname "$GAME")"; then
         echo "x4vr-launch: WARNING extension deployment failed — X4 may load a" \
              "stale copy or none" >&2
-    fi
-    if [[ -z "${X4VR_HEADLOOK_YAW_LIMIT:-}" && "${X4VR_HEADLOOK:-0}" == 1 ]]; then
-        echo "x4vr-launch: NOTE X4VR_EXTENSIONS=1 without X4VR_HEADLOOK_YAW_LIMIT —" \
-             "head-look will still stop at 65 deg" >&2
     fi
 fi
 # Head-look writes X4's camera, which needs the extension in force -- the
@@ -491,22 +487,12 @@ if [[ "${X4VR_HEADLOOK:-0}" == 1 && "${X4VR_EXTENSIONS:-0}" != 1 ]]; then
         "will be REFUSED" >&2
 fi
 
-# X4VR_CSM_COVER=<rho> (#70's fix): the injector retargets the four reads of
-# X4's aspect globals inside X4's cascade fit at a private pair and sizes the
-# shadow cascades to reach rho of each slice (vanilla's 81.9 deg gives 0.663;
-# 110 deg, unpatched, 0.245). The first write to X4's CODE, in memory, before
-# X4 runs; Patola's decision of 2026-10-06. X4VR_CSM_AB=<s> alternates
-# CONTROL (X4's own) and FIX phases; the scorer judges each arm by the cascade
-# X4 drew, which needs X4VR_CAMDIFF=1.
-if [[ -n "${X4VR_CSM_AB:-}" && -z "${X4VR_CSM_COVER:-}" ]]; then
-    echo "x4vr-launch: WARNING X4VR_CSM_AB without X4VR_CSM_COVER — nothing" \
-         "is patched and no phase will run" >&2
-fi
-if [[ -n "${X4VR_CSM_COVER:-}" && "${X4VR_CAMDIFF:-0}" != 1 &&
-      " $X4VR_DEFAULTED " != *" X4VR_CSM_COVER "* ]]; then
-    echo "x4vr-launch: NOTE X4VR_CSM_COVER without X4VR_CAMDIFF=1 — the" \
-         "scorer cannot see the cascades X4 drew" >&2
-fi
+# #70's fix: the injector retargets the four reads of X4's aspect globals
+# inside X4's cascade fit at a private pair and sizes the shadow cascades to
+# reach 0.663 of each slice (vanilla's 81.9 deg gives 0.663; 110 deg,
+# unpatched, 0.245). The first write to X4's CODE, in memory, before X4 runs;
+# Patola's decision of 2026-10-06, always on since the knob cleanup of
+# 2026-12-04 (X4VR_CSM_COVER, X4VR_CSM_AB).
 
 # X4 reads colour targets whose DCC (Delta Color Compression) metadata is
 # stale, which paints the frame with a grid of saturated RGB blocks. It only

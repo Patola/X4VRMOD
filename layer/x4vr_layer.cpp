@@ -270,26 +270,8 @@ static bool csm_debug_enabled() {
     return on;
 }
 
-// Task #74: X4VR_HEAD_TRANSLATE=1 — feed the head's lateral/vertical shift
-// into the eye offset. Off by default: it is new behaviour that no take has
-// judged, and the project's rule is that a default which changes what a re-run
-// reproduces is not a default.
-static bool head_translate_enabled() {
-    static const bool on = x4vr::env_on("X4VR_HEAD_TRANSLATE", false);
-    return on;
-}
-// Metres. Generous against the 0.064 the IPD already offsets without anything
-// falling off the frustum edge, but finite, because X4's CPU-side culling does
-// not move with the shear.
-static float head_translate_max() {
-    static const float v = [] {
-        const char *e = getenv("X4VR_HEAD_TRANSLATE_MAX");
-        return e && *e ? strtof(e, nullptr) : 0.25f;
-    }();
-    return v;
-}
-// **X4VR_HEAD_PIVOT="x,y,z" — where the eye midpoint sits relative to the
-// head's rotation centre, in head axes, metres.**
+// **The head pivot -- where the eye midpoint sits relative to the head's
+// rotation centre, in head axes, metres.**
 //
 // **DEFAULT ZERO, i.e. the model is off unless asked for.**
 //
@@ -307,39 +289,11 @@ static float head_translate_max() {
 // The mechanism stays because it is correct physics and carries a test with a
 // negative control, but its default is zero: it was added to fix a failed run
 // without first establishing that this code caused the failure, which is the
-// rule this project has for exactly this situation. Set the components
-// explicitly if a measurement ever asks for them.
-static float head_pivot_x() {
-    static const float v = [] {
-        const char *e = getenv("X4VR_HEAD_PIVOT_X");
-        return e && *e ? strtof(e, nullptr) : 0.0f;
-    }();
-    return v;
-}
-static float head_pivot_y() {
-    static const float v = [] {
-        const char *e = getenv("X4VR_HEAD_PIVOT_Y");
-        return e && *e ? strtof(e, nullptr) : 0.0f;
-    }();
-    return v;
-}
-static float head_pivot_z() {
-    static const float v = [] {
-        const char *e = getenv("X4VR_HEAD_PIVOT_Z");
-        return e && *e ? strtof(e, nullptr) : 0.0f;
-    }();
-    return v;
-}
-
-// 1.0 is life-size. Exposed because the honest amount and the comfortable
-// amount are different questions, and only a take can separate them.
-static float head_translate_gain() {
-    static const float v = [] {
-        const char *e = getenv("X4VR_HEAD_TRANSLATE_GAIN");
-        return e && *e ? strtof(e, nullptr) : 1.0f;
-    }();
-    return v;
-}
+// rule this project has for exactly this situation. Constants since the knob
+// cleanup of 2026-12-04 (X4VR_HEAD_PIVOT_X/Y/Z set them for a measurement).
+static constexpr float head_pivot_x() { return 0.0f; }
+static constexpr float head_pivot_y() { return 0.0f; }
+static constexpr float head_pivot_z() { return 0.0f; }
 
 // **Task #75/#74: what the eye image was actually rendered FROM.**
 //
@@ -364,19 +318,13 @@ static RenderedEye g_reye;
 // of 2026-12-03, and every take since 233 ran it.
 // X4VR_HEAD_6DOF=1 -- the head's position in the cockpit through X4's own
 // camera (x4vr_head6.hpp): the layer publishes the offset, the injector
-// writes it, the layer declares what was written. X4VR_HEAD_6DOF_MAX is the
-// radius it is held to, 0.35 m by default.
+// writes it, the layer declares what was written, held within 0.35 m (a
+// constant since the knob cleanup of 2026-12-04, X4VR_HEAD_6DOF_MAX before).
 static bool head6_enabled() {
     static const bool on = x4vr::env_on("X4VR_HEAD_6DOF", false);
     return on;
 }
-static float head6_max() {
-    static const float m = [] {
-        const char *e = getenv("X4VR_HEAD_6DOF_MAX");
-        return e && *e ? (float)atof(e) : 0.35f;
-    }();
-    return m;
-}
+static constexpr float head6_max() { return 0.35f; }
 // This frame's offset: in the view axes X4 rendered with, for the shaders
 // (tx right, ty up, tf forward), and in the room, for the declaration.
 struct Head6Now {
@@ -6255,18 +6203,9 @@ void record_module(const VkShaderModuleCreateInfo *ci, VkShaderModule mod) {
 // The defaults are the Phase 4a measurements, taken at 2816x1408. They are not
 // guesses -- but sx carries the aspect, and the eye is no longer that shape.
 // See read_proj_terms() and X4VR_DUMP_MATRICES.
-float assumed_proj_sx() {
-    static const float v = getenv("X4VR_PROJ_SX")
-                               ? strtof(getenv("X4VR_PROJ_SX"), nullptr)
-                               : 0.889f;
-    return v;
-}
-float assumed_proj_near() {
-    static const float v = getenv("X4VR_PROJ_NEAR")
-                               ? strtof(getenv("X4VR_PROJ_NEAR"), nullptr)
-                               : 0.1f;
-    return v;
-}
+// Constants since the knob cleanup of 2026-12-04 (X4VR_PROJ_SX, X4VR_PROJ_NEAR).
+float assumed_proj_sx() { return 0.889f; }
+float assumed_proj_near() { return 0.1f; }
 
 // The interpupillary distance baked into the modules, in metres. Ours, not X4's:
 // X4VR_IPD if it's set by hand, else a fixed number the headset's own then scales
@@ -6705,13 +6644,8 @@ constexpr uint32_t kCameraInvProjUjMember = 4; // M_invprojection_uj
 // job of the epsilon is float slop, and a world point would have to sit within
 // 2% of one unit of depth to be caught. 0 disables the gate, which reproduces
 // take 262 (correct chrome, wrong markers).
-float ui_wgate_eps() {
-    static const float eps = [] {
-        const char *e = getenv("X4VR_UI_WGATE");
-        return e && *e ? (float)atof(e) : 0.02f;
-    }();
-    return eps;
-}
+// 0.02, a constant since the knob cleanup of 2026-12-04 (X4VR_UI_WGATE).
+float ui_wgate_eps() { return 0.02f; }
 
 // Task #82's gate POLARITY. Take 266 ran the w~1 polarity and produced the
 // exact inverse of the intended result, which is what identified the two
@@ -7757,8 +7691,8 @@ VkResult create_shader_module_inner(
                 // rendered field and need no correction. The gate applies the
                 // map only to vertices leaving with w ~ 1, which is what an
                 // orthographic UI quad produces and a perspective-projected
-                // world point does not. X4VR_UI_WGATE overrides the epsilon;
-                // 0 restores take 262's ungated behaviour for a bisect.
+                // world point does not. (X4VR_UI_WGATE=0 restored take 262's
+                // ungated behaviour for a bisect until the knob cleanup.)
                 if (!x4vr::spv::patch_vertex_clip(cv, K_canvas, K_canvas_r,
                                                   ui_wgate_eps(),
                                                   /*perspective=*/true)) {
@@ -16156,7 +16090,6 @@ static uint64_t g_space_epoch = 0;
 // at each recentre the runtime does send, where the head then faces -- which
 // also undoes a recentre that turns too far (the Steam Frame's, takes 444 and
 // 446). Only in the seated space: X4VR_SPACE=stage stays as it was.
-// X4VR_FORWARD_LATCH=0 leaves forward to the runtime, as rc7 did.
 struct ForwardLatch {
     bool pending = false;
     bool use_yaw = false; // false: the head's yaw when it is applied
@@ -16168,9 +16101,10 @@ struct ForwardLatch {
 static ForwardLatch g_fwd;
 static uint64_t forward_latches() { return g_fwd.latches; }
 
+// In the seated space, always (X4VR_FORWARD_LATCH=0 left forward to the
+// runtime, as rc7 did, until the knob cleanup of 2026-12-04).
 static bool forward_latch_on() {
-    static const bool on = x4vr::env_on("X4VR_FORWARD_LATCH", true);
-    return on && g_vrs.session.space_type == XR_REFERENCE_SPACE_TYPE_LOCAL;
+    return g_vrs.session.space_type == XR_REFERENCE_SPACE_TYPE_LOCAL;
 }
 
 // At the start of a frame, on the XR thread: the latch asked for, if the head
@@ -17560,8 +17494,6 @@ void vr_thread() {
                              ox, oy, oz, head_pivot_x(), head_pivot_y(),
                              head_pivot_z());
                 }
-                const x4vr::HeadShift hs = x4vr::head_shift(
-                    o.x, o.y, o.z, o.w, cx - ox, cyp - oy, cz - oz);
                 // **X4VR_HEAD_6DOF: the head's position, in the world shaders.**
                 // The pivot-corrected centre's offset from a neutral latched the
                 // first frame head-look steers in the cockpit (seated, headset
@@ -17648,77 +17580,17 @@ void vr_thread() {
                                      ? " — HELD at the limit"
                                      : "");
                 }
-                // Clamped because X4 culls on the CPU against its own frustum
-                // and that culling does NOT move with the shear. The IPD
-                // already offsets 6.4 cm and nothing has fallen off the edge,
-                // so a limit a few times that is generous; a big lean would
-                // start sampling geometry X4 never drew.
-                const float lim = head_translate_max();
-                const float gain = head_translate_gain();
-                // **The shift reaches the shaders only through the pose
-                // channel** -- pose_drive_residual() returns at once when
-                // !pose_active() -- while the DECLARED position below adds
-                // g_reye.sx/sy regardless. With X4VR_POSE off, publishing a
-                // shift would tell the compositor the image came from a leaned
-                // eye it was never rendered from, and it would warp a lean that
-                // is not in the picture: take 238's Z artifact, from the other
-                // side. Refused, loudly, rather than half-applied.
-                //
-                // Two different reasons it can be down, and only one is the
-                // run's fault. X4VR_POSE absent: every frame refused, said
-                // loudly. X4VR_POSE asked for but the channel not (yet, or no
-                // longer) up -- start-up, and TEARDOWN, where take 315 printed
-                // "X4VR_POSE is off" after its final reports on a run that had
-                // published 31 real shifts, and the scorer failed it: withheld
-                // quietly and counted, because that is the guard working.
-                const bool translate_can_act = pose_active();
-                if (head_translate_enabled() && !translate_can_act) {
-                    static bool said = false;
-                    if (!pose_wanted()) {
-                        if (!said) {
-                            said = true;
-                            X4VR_LOG("head translate: ASKED FOR BUT INACTIVE — "
-                                     "X4VR_POSE is off, so the shaders cannot "
-                                     "shift the eye, and declaring a shift the "
-                                     "image does not contain would make the "
-                                     "compositor warp a lean that is not "
-                                     "there. Refused. Add X4VR_POSE=1; it is "
-                                     "NOT implied by X4VR_HEAD_TRANSLATE");
-                        }
-                    } else {
-                        static uint64_t withheld = 0;
-                        if (withheld++ == 0)
-                            X4VR_LOG("head translate: withheld while the pose "
-                                     "channel is not up (start-up or "
-                                     "teardown) — not a fault, and not the "
-                                     "run's configuration");
-                    }
-                }
-                if (head_translate_enabled() && translate_can_act) {
-                    tx = x4vr::clampf(hs.x * gain, -lim, lim);
-                    ty = x4vr::clampf(hs.y * gain, -lim, lim);
-                }
-                // Published whether or not the shift is applied: the neutral is
-                // what the declared position needs even when tx/ty are zero,
-                // and that is the case take 233 measured.
+                // (X4VR_HEAD_TRANSLATE, task #74's shift fed into the eye
+                // offset through the shear, went in the knob cleanup of
+                // 2026-12-04: no take since 480 ran it, and the lean,
+                // X4VR_HEAD_6DOF, moves X4's own camera instead. The shift
+                // published stays zero.)
                 g_reye.nx.store(ox, std::memory_order_relaxed);
                 g_reye.ny.store(oy, std::memory_order_relaxed);
                 g_reye.nz.store(oz, std::memory_order_relaxed);
                 g_reye.sx.store(tx, std::memory_order_relaxed);
                 g_reye.sy.store(ty, std::memory_order_relaxed);
                 g_reye.valid.store(1, std::memory_order_release);
-                static uint64_t tn = 0;
-                if (head_translate_enabled() && (tn++ % 600) == 0)
-                    X4VR_LOG("head translate: raw (%.4f, %.4f, %.4f) m in head "
-                             "axes -> published (%.4f, %.4f) after gain %.2f "
-                             "and clamp %.3f%s. z is NOT applied: a lateral "
-                             "shift is exactly a projection shear, forward is "
-                             "not",
-                             hs.x, hs.y, hs.z, tx, ty, gain, lim,
-                             (std::fabs(hs.x * gain) > lim ||
-                              std::fabs(hs.y * gain) > lim)
-                                 ? " — CLAMPED"
-                                 : "");
             }
             {
                 const bool on6 = g_head6.on.load(std::memory_order_acquire) != 0;
