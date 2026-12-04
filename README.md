@@ -5,7 +5,7 @@ Vulkan engine, from the same frame and the same game state, rather than reconstr
 flat picture afterwards: true stereo, 6DOF head tracking, the whole UI usable in the headset,
 and a launcher that installs the mod and checks everything before you play.
 
-> **Status: v1.0.0, the first stable release** ([download](https://github.com/Patola/X4VRMOD/releases/tag/v1.0.0),
+> **Status: v1.0.1, the first stable release and its first update** ([download](https://github.com/Patola/X4VRMOD/releases/tag/v1.0.1),
 > [release notes](docs/releases.md)). Reports from other machines and headsets are welcome:
 > the launcher makes the bug report for you.
 
@@ -377,6 +377,7 @@ The engineering record — every take, prediction, and wrong turn — is
 | The launcher warns about frame generators and overlays that would load into X4 | done | **`v1.0.0-rc2`** |
 | Nebulae fixed in space: the mod's own clouds in depth, as X4's turned with the head (`X4VR_NEBULA`) | done | **`v1.0.0-rc11`** |
 | **The first stable release** | **release** | **`v1.0.0`** |
+| SteamVR on Debian 13's older Vulkan loader (issue #7) | played | **`v1.0.1`** |
 | The start menu as the whole scene (menu at its size in front, the 3D scene all around) | optional, future — not scheduled | — |
 | The desktop view optional while in the headset (est. 3–5% fps; [DESIGN.md](DESIGN.md#late-features-postponed-not-scheduled)) | late feature, postponed | — |
 

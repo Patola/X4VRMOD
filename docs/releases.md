@@ -20,6 +20,53 @@ v0.9.0–v0.9.5 stayed local; they were first published together with v0.9.6
 (2026-10-30). The three old `v0.<n>-name` tags were already public and stay
 on the remote beside their `take-NNN-name` twins.
 
+## v1.0.1 — 2026-12-04 — SteamVR on Debian 13, and the fixes since 1.0
+
+The first update to 1.0. Packages call it `1.0.1`, which installs over 1.0.0 and every release
+candidate as an upgrade.
+
+Take the package named for your system: Arch (also on the AUR as
+[`x4vrmod`](https://aur.archlinux.org/packages/x4vrmod)), Ubuntu 24.04, Ubuntu 26.04, Debian 13 or
+Fedora, or the zip for anything else.
+
+* **SteamVR on Debian 13, and other distributions with an older Vulkan loader (issue #7).** X4
+  started but its window never appeared: it hung for good while asking SteamVR which Vulkan
+  extensions it needs. SteamVR answers by creating a Vulkan instance of its own, and Vulkan
+  loaders older than 1.4.345 (Debian 13 has 1.4.309) lock up when that happens inside X4's own.
+  The launcher now asks SteamVR before X4 starts: Play, Steam's launch options and `x4vrmod run`
+  all do. Played under SteamVR on Debian 13's loader. If X4 is started some other way on such a
+  loader, the mod plays it flat and its log says why, instead of hanging.
+* **Double vision on a Reverb G2 through SteamVR (issue #3).** SteamVR accepts the mod's field of
+  view, but on the G2 it showed X4's 110 degrees as the headset's own field, 12 degrees outwards in
+  each eye. With SteamVR the mod now gives it SteamVR's own field wherever X4's covers it, which
+  ShotBotv13's reports showed to be single. WiVRn and Monado, which honour the mod's, keep it, and so
+  does the Steam Frame.
+* **A sharper picture on headsets narrower than X4's 110 degrees.** Such a headset (a Quest 2, a
+  Reverb G2) shows only part of each eye's picture. The launcher now narrows X4's field to the
+  headset, as your last session with it measured: at the same eye size the picture is sharper, by
+  19% on a Quest 2 through WiVRn, 13% on a Reverb G2 through Monado and 8.5% through SteamVR. A
+  headset's first session keeps 110, as do the Quest 3 and the Steam Frame, and a field of view
+  set in Advanced always wins.
+* **The mod's clouds follow X4's Volumetric Fog setting.** High draws them as 1.0 did; Medium with
+  a quarter of the work and Low with a sixteenth, softer; Off, none. On an RX 7900 XTX in play,
+  about 0.33 ms of the graphics card's time a frame at High, 0.15 at Medium and 0.11 at Low; the
+  setting changes them at once, in flight too.
+* **X4's options menu keeps being drawn after a graphics change.** After switching Volumetric Fog,
+  X4's menu could stop being drawn for half a minute, with the cursor leaving a trail: X4 rebuilds
+  shaders then, and the mod lost track of which were gone.
+* **On foot, your body stays level.** A conversation turned the body to face the person, up or
+  down too, and nothing turned it back, so you walked on tilted. Once it ends the mod eases the
+  body back to level, and stays out of the way while you look up or down with the keys or a
+  stick. Where you face is left as it is.
+* **Fewer switches inside.** The experiments and A/B switches of development are gone: each fix
+  is now simply how the mod works. If you set `X4VR_*` variables by hand, in Advanced or a
+  terminal, [docs/environment-variables.md](https://github.com/Patola/X4VRMOD/blob/main/docs/environment-variables.md) lists the ones still read;
+  the others are ignored.
+* **Packages:** no paths from the build machine in the programs, and the OpenXR loader the mod
+  ships is built hardened. On Arch, the AUR's `x4vrmod` builds this release.
+
+**Known:** with DLSS on, X4 9.00 can crash while quitting, with or without the mod (X4's own).
+
 ## v1.0.0 — 2026-11-28 — The first stable release
 
 The first stable release, after eleven release candidates. Packages call it `1.0.0`, which
