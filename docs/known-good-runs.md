@@ -1602,3 +1602,14 @@ re-scored, PASS. Patola: no issues. Batch 2 complete.
 ```
 X4VR_TAKE=509 X4VR_LOG=/tmp/x4vr-take509.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 510 (desktop: Steam Frame through WiVRn), 2816, no upscaler (2026-12-04):** knob cleanup batch 3,
+the tuning numbers as constants (d17bda5's code, built as `c2df6b4-dirty`). The shadow fit asked and
+patched at 0.663 with no variable; head-look's limits derived as 180/75 from the extension; the lean, the
+menus after a recentre and walking as before. Scored one FAIL by a scorer assumption (fog cards: a few
+seconds of fog with no nebula material drawn, the reader healthy; fixed in the scorer the same day);
+re-scored, PASS. Patola: no issues.
+
+```
+X4VR_TAKE=510 X4VR_LOG=/tmp/x4vr-take510.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
