@@ -5760,9 +5760,17 @@ def main(path):
                   f"{nref} refused")
             if "headlook write: ARMED" in text and int(nfx) == 0 and int(bym) > 0:
                 fails.append("fog cards: =fix, in flight, and no card was turned (all refused)")
+        # Fog without cards is possible (takes 505, 510: a few seconds of a
+        # volume, no nebula billboard drawn). The reader's health tells the two
+        # cases of "nothing removed" apart: when it classified other fading
+        # materials it was reading, and X4 drew no nebula material at all.
+        reader_ok = int(other) > 0 and int(ffound) > 0
         if "headlook write: ARMED" in text and not fog_scene:
             print("fogcards not exercised: X4 had no volumetric fog in this session (no fog "
                   "preparation, no fog walk, no nebula material)")
+        elif "headlook write: ARMED" in text and int(bym) == 0 and int(bys) == 0 and reader_ok:
+            print(f"fogcards not exercised: X4 drew no nebula material in this session; the "
+                  f"reader was reading ({other} other fading draws classified)")
         elif "headlook write: ARMED" in text:
             if int(bym) == 0 and int(bys) == 0:
                 fails.append("fog cards: off, in flight, and no card was removed (X4 drew no "

@@ -2566,6 +2566,13 @@ absent "fog cards: by material -> no FAIL" /tmp/census-fc4-ok.log "FAIL .*fog ca
 want "fog cards: material never read, stopgap -> FAIL" /tmp/census-fc4-stop.log "FAIL|  - " "material was never read"
 { cbase2; printf '%s\n' "$fcm2" "$fcm3s"; } > /tmp/census-fc4-none.log
 want "fog cards: nothing removed either way -> FAIL" /tmp/census-fc4-none.log "FAIL|  - " "no card was removed"
+# Takes 505, 510: fog without nebula billboards -- the reader read thousands
+# of other fading draws and found no nebula material. Not exercised, not a FAIL;
+# the case above (a reader that read nothing) is still one.
+fcm5='[  99900.021] layer   fog cards final: off — 0 draw(s) of X4'"'"'s nebula material removed (fading in at 500 m, out by 3 km), 9000 of other fading materials left alone, 10 with the material unread (fade blocks: 80 modules found, 2 not) — DIAGNOSTIC'
+{ cbase2; printf '%s\n' "$fcm5" "$fcm3s"; } > /tmp/census-fc5-nonebula.log
+want "fog cards: no nebula material, reader reading -> not exercised" /tmp/census-fc5-nonebula.log fogcards "not exercised: X4 drew no nebula material"
+absent "fog cards: no nebula material, reader reading -> no FAIL" /tmp/census-fc5-nonebula.log "FAIL .*fog cards"
 # After take 483: X4VR_FOG_CARDS=fix -- the cards kept and turned to face the eye.
 fcfx='[  99900.022] layer   fog cards final: fixed — 5000 draw(s) of X4'"'"'s nebula material turned to face the eye with the sector'"'"'s up, 3 refused — DIAGNOSTIC'
 fcfx0='[  99900.022] layer   fog cards final: fixed — 0 draw(s) of X4'"'"'s nebula material turned to face the eye with the sector'"'"'s up, 5000 refused — DIAGNOSTIC'
