@@ -302,6 +302,25 @@ if python3 tools/score_run.py /tmp/census-translate-teardown.log 2>&1 | grep -qE
 else
     ok "refusal line with POSE=1 -> does not FAIL the run"
 fi
+# ------------------------------------------------ issue #6: gamescope's window
+gwgood1='[  224300.000] inject  gamescope window: SDL says SHOWN (0, 0) (pid 77)'
+gwgood2='[  224300.001] inject  gamescope window: SDL says FOCUS_GAINED (0, 0) (pid 77)'
+gwgood3='[  224310.000] layer   gamescope window (10 s): 3 swapchain(s) made, 0.3 a second, now 2560x1408; why: a present 1, an acquire 0, the size 1, nothing seen 1; presents: 590 VK_SUCCESS, 1 VK_SUBOPTIMAL_KHR, 0 VK_ERROR_OUT_OF_DATE_KHR, 0 other; acquires 590, 0 failed (pid 77)'
+plant /tmp/census-gwgood.log "$gwgood1" "$gwgood2" "$gwgood3"
+want "gamescope window shown, a few swapchains -> said" /tmp/census-gwgood.log gscope \
+    "window, first 10 s: 3 swapchain(s) made, 0.3 a second, now 2560x1408; SDL shown yes, focus yes"
+if python3 tools/score_run.py /tmp/census-gwgood.log 2>&1 | grep -qE "^FAIL.*issue #6"; then
+    bad "gamescope window shown -> still FAILs"
+else
+    ok "gamescope window shown -> no FAIL"
+fi
+gwloop1='[  224310.000] layer   gamescope window (10 s): 351 swapchain(s) made, 35.1 a second, now 4800x2400; why: a present 350, an acquire 0, the size 0, nothing seen 0; presents: 0 VK_SUCCESS, 351 VK_SUBOPTIMAL_KHR, 0 VK_ERROR_OUT_OF_DATE_KHR, 0 other; acquires 351, 0 failed (pid 77)'
+gwloop2='[  224310.000] layer   gamescope window: LOOP — its swapchain was made 351 times in 10 s. The window may never show on the desktop, and then the keyboard and the mouse, which reach X4 only through it, don'"'"'t (issue #6) (pid 77)'
+plant /tmp/census-gwloop.log "$gwloop1" "$gwloop2"
+want "gamescope window loop, never shown -> FAIL" /tmp/census-gwloop.log FAIL \
+    "gamescope's desktop window (issue #6): LOOP — its swapchain was made 351 times in 10 s"
+want "...and said NOT shown" /tmp/census-gwloop.log gscope "SDL shown NO, focus NO"
+absent "a run from before issue #6's instrument -> silent" "$BASE" gscope
 # ------------------------------------------------ issue #7: the runtime's Vulkan lists
 oldld='[  224300.000] layer   vk: the Vulkan loader is 1.4.309, older than 1.4.345: the runtime is not asked inside its lock'
 asked='[  224300.001] layer   vr: the runtime'"'"'s Vulkan extensions as `x4vrmod run` asked them of SteamVR/OpenXR before X4 started, outside the loader'"'"'s lock (issue #7): 5 for the instance, 8 for the device'

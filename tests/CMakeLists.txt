@@ -292,6 +292,10 @@ add_executable(x4vr_test_extview extview.cpp)
 add_executable(x4vr_test_head6 head6.cpp)
 # When X4 is being played: its game clock. Self-checking.
 add_executable(x4vr_test_gameclock gameclock.cpp)
+# Issue #6: gamescope's window watched from its own process, a good start and the loop.
+# Self-checking.
+add_executable(x4vr_test_window_watch window_watch.cpp)
+target_link_libraries(x4vr_test_window_watch PRIVATE Vulkan::Vulkan)
 # On foot the body kept level: the solve against X4's composition, a simulated
 # X4 body (lag, gain, inverted, ignoring, frozen). Self-checking.
 add_executable(x4vr_test_footlevel footlevel.cpp)

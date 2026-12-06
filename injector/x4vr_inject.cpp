@@ -6948,9 +6948,54 @@ void SDL_PumpEvents(void) {
     real_fn();
 }
 
+// Issue #6: the window events SDL hands gamescope, in gamescope's process (it waits for its
+// events with SDL_WaitEvent). On GNOME its window sometimes never showed, and the keyboard and
+// mouse, which reach X4 only through it, never did; whether SDL ever said SHOWN, EXPOSED, a
+// size or FOCUS_GAINED is the other half of what the layer's gamescope window lines count.
+// gamescope 3.17 uses SDL2: SDL_WINDOWEVENT (0x200), the kind at byte 12, data1 and data2 at
+// 16 and 20. An SDL3 one (no SDL_GetWindowDisplayIndex) is told by its number, not guessed.
+// Looked up as the injector reaches SDL's own functions (real<>, the next definition after
+// ours), not as X4's: tests/run-x4-call-guards.sh reads every dlsym(RTLD_DEFAULT, ...) here
+// as a call into X4.
+static void note_host_window_event(const void *event) {
+    static const bool sdl2 = real<void *>("SDL_GetWindowDisplayIndex") != nullptr;
+    const auto *b = (const unsigned char *)event;
+    uint32_t type;
+    memcpy(&type, b, 4);
+    int32_t d1 = 0, d2 = 0;
+    std::string what;
+    if (sdl2 && type == 0x200) {
+        static const char *const names[] = {
+            "NONE",       "SHOWN",        "HIDDEN",     "EXPOSED",   "MOVED",
+            "RESIZED",    "SIZE_CHANGED", "MINIMIZED",  "MAXIMIZED", "RESTORED",
+            "ENTER",      "LEAVE",        "FOCUS_GAINED", "FOCUS_LOST", "CLOSE",
+            "TAKE_FOCUS", "HIT_TEST",     "ICCPROF_CHANGED", "DISPLAY_CHANGED"};
+        const unsigned kind = b[12];
+        memcpy(&d1, b + 16, 4);
+        memcpy(&d2, b + 20, 4);
+        what = kind < sizeof names / sizeof *names ? names[kind]
+                                                   : "window event " + std::to_string(kind);
+    } else if (!sdl2 && type >= 0x202 && type < 0x220) {
+        memcpy(&d1, b + 20, 4);
+        memcpy(&d2, b + 24, 4);
+        char t[32];
+        snprintf(t, sizeof t, "SDL3 window event 0x%x", type);
+        what = t;
+    } else {
+        return;
+    }
+    static std::atomic<int> n{0};
+    const int k = n.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (k <= 80 || k % 500 == 0)
+        X4VR_LOG("gamescope window: SDL says %s (%d, %d)%s (pid %d)", what.c_str(), d1, d2,
+                 k == 80 ? "; from here on every 500th" : "", (int)getpid());
+}
+
 bool SDL_WaitEvent(void *event) {
     static auto real_fn = real<bool (*)(void *)>("SDL_WaitEvent");
     const bool r = real_fn(event);
+    if (r && event && !this_is_the_game())
+        note_host_window_event(event);
     if (this_is_the_game())
         g_pumprate.wait.fetch_add(1, std::memory_order_relaxed);
     if (r && event && this_is_the_game()) {

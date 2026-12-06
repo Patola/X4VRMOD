@@ -10219,6 +10219,23 @@ def main(path):
                       "channel is dead without any synthesis question arising")
 
         print()
+    # Issue #6: gamescope's window on the desktop, from inside gamescope (the layer's swapchain
+    # counts, the injector's SDL window events). On GNOME it sometimes never showed: its
+    # swapchain made anew ~35 times a second, and the keyboard and mouse, which reach X4 only
+    # through it, never did. Silent in a log from before the instrument.
+    gw_counts = [ln.split("gamescope window (", 1)[1] for ln in lines
+                 if "gamescope window (" in ln]
+    gw_sdl = [ln.split("gamescope window: SDL says ", 1)[1].split(" (", 1)[0]
+              for ln in lines if "gamescope window: SDL says " in ln]
+    gw_loop = next((ln.split("gamescope window: ", 1)[1] for ln in lines
+                    if "gamescope window: LOOP" in ln), None)
+    if gw_counts or gw_sdl:
+        span, _, rest = gw_counts[0].partition("): ") if gw_counts else ("", "", "")
+        first = f"first {span}: {rest.split(';', 1)[0]}" if rest else "no count yet"
+        print(f"gscope  window, {first}; SDL shown {'yes' if 'SHOWN' in gw_sdl else 'NO'}, "
+              f"focus {'yes' if 'FOCUS_GAINED' in gw_sdl else 'NO'}")
+    if gw_loop:
+        fails.append(f"gamescope's desktop window (issue #6): {gw_loop}")
     if fails:
         for f in fails:
             print(f"FAIL  {f}")

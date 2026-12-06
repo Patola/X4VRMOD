@@ -56,6 +56,7 @@
 #include "x4vr_copy_ring.hpp"
 #include "x4vr_fog_march.hpp"
 #include "x4vr_gpu_timer.hpp"
+#include "x4vr_window_watch.hpp"
 #include "vr_loading_assets.hpp"
 #include "../common/x4vr_env.hpp"
 #include "../common/x4vr_share.hpp"
@@ -130,6 +131,7 @@ struct DeviceData {
     PFN_vkCmdDraw CmdDraw = nullptr;
     PFN_vkCmdDrawIndexed CmdDrawIndexed = nullptr;
     PFN_vkQueuePresentKHR QueuePresentKHR = nullptr;
+    PFN_vkAcquireNextImageKHR AcquireNextImageKHR = nullptr; // issue #6, outside the game
     PFN_vkCreateSwapchainKHR CreateSwapchainKHR = nullptr;
     PFN_vkDestroySwapchainKHR DestroySwapchainKHR = nullptr;
     PFN_vkMapMemory MapMemory = nullptr;
@@ -11671,6 +11673,52 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_QueueSubmit(VkQueue queue,
     return d->QueueSubmit(queue, submitCount, submits, fence);
 }
 
+// Issue #6 (layer/x4vr_window_watch.hpp): gamescope's window on the desktop, from inside
+// gamescope, which is the one process the layer is loaded into that isn't the game. Fed from
+// the swapchain, present and acquire hooks only there (!g_active); X4's own calls never reach
+// it, and the acquire hook is handed out only there.
+std::mutex g_window_watch_mu;
+x4vr::WindowWatch g_window_watch;
+
+static void window_watch_say(const std::vector<std::string> &lines) {
+    for (const auto &l : lines)
+        X4VR_LOG("%s (pid %d)", l.c_str(), (int)getpid());
+}
+
+static void window_watch_created(uint32_t w, uint32_t h) {
+    std::vector<std::string> lines;
+    {
+        std::lock_guard<std::mutex> lock(g_window_watch_mu);
+        lines = g_window_watch.created(w, h, mono_now());
+    }
+    window_watch_say(lines);
+}
+
+static void window_watch_presented(VkResult r) {
+    std::vector<std::string> lines;
+    {
+        std::lock_guard<std::mutex> lock(g_window_watch_mu);
+        lines = g_window_watch.presented(r, mono_now());
+    }
+    window_watch_say(lines);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL x4vr_AcquireNextImageKHR(VkDevice device, VkSwapchainKHR sc,
+                                                        uint64_t timeout, VkSemaphore sem,
+                                                        VkFence fence, uint32_t *index) {
+    PFN_vkAcquireNextImageKHR next;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        next = g_devices.at(dispatch_key(device)).AcquireNextImageKHR;
+    }
+    const VkResult r = next(device, sc, timeout, sem, fence, index);
+    if (!g_active) {
+        std::lock_guard<std::mutex> lock(g_window_watch_mu);
+        g_window_watch.acquired(r);
+    }
+    return r;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
     VkDevice device, const VkSwapchainCreateInfoKHR *ci,
     const VkAllocationCallbacks *ac, VkSwapchainKHR *out) {
@@ -11819,12 +11867,23 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
     // Everything the sizing argument rests on is a statement about *this*
     // surface, so it has to be named here rather than assumed to be the
     // surface some earlier line happened to mention.
-    X4VR_LOG("swapchain created: %ux%u images>=%u format=%d presentMode=%d "
-             "surface %p wsi=%s (pid %d) -> %s",
-             ci->imageExtent.width, ci->imageExtent.height, ci->minImageCount,
-             (int)ci->imageFormat, (int)ci->presentMode, (void *)ci->surface,
-             surface_wsi(ci->surface), (int)getpid(),
-             r == VK_SUCCESS ? "ok" : "FAILED");
+    // Outside the game (gamescope) only the first 20: issue #6's reports had 8054 of these,
+    // which the gamescope window lines below now count.
+    static std::atomic<int> outside{0};
+    const int nth = g_active ? 0 : outside.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (nth <= 20)
+        X4VR_LOG("swapchain created: %ux%u images>=%u format=%d presentMode=%d "
+                 "surface %p wsi=%s (pid %d) -> %s",
+                 ci->imageExtent.width, ci->imageExtent.height, ci->minImageCount,
+                 (int)ci->imageFormat, (int)ci->presentMode, (void *)ci->surface,
+                 surface_wsi(ci->surface), (int)getpid(),
+                 r == VK_SUCCESS ? "ok" : "FAILED");
+    else if (nth == 21)
+        X4VR_LOG("swapchain created: twenty in this process (pid %d), which isn't the game; "
+                 "the gamescope window lines count the rest",
+                 (int)getpid());
+    if (!g_active && r == VK_SUCCESS)
+        window_watch_created(ci->imageExtent.width, ci->imageExtent.height);
     if (r == VK_SUCCESS && *out != VK_NULL_HANDLE) {
         // Recorded from sbs_ci, not ci: that is the swapchain that actually
         // exists, and its extent is what its images have.
@@ -15244,6 +15303,8 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_QueuePresentKHR(
         }
         if (tp < kTraceCopies)
             X4VR_LOG("trace: X4's present %u: vkQueuePresentKHR returned %d", tp + 1, (int)r);
+        if (!g_active)
+            window_watch_presented(r);
         g_last_x4_present.store(mono_now(), std::memory_order_relaxed);
     }
 
@@ -19794,6 +19855,7 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateDevice(
     RESOLVE(CmdDraw);
     RESOLVE(CmdDrawIndexed);
     RESOLVE(QueuePresentKHR);
+    RESOLVE(AcquireNextImageKHR);
     RESOLVE(CreateSwapchainKHR);
     RESOLVE(DestroySwapchainKHR);
     RESOLVE(MapMemory);
@@ -20450,7 +20512,11 @@ x4vr_GetDeviceProcAddr(VkDevice device, const char *name) {
     auto it = g_devices.find(dispatch_key(device));
     if (it == g_devices.end())
         return nullptr;
-    return it->second.gdpa(device, name);
+    PFN_vkVoidFunction real = it->second.gdpa(device, name);
+    // Issue #6: outside the game only, and only where the chain has it.
+    if (real && !g_active && !strcmp(name, "vkAcquireNextImageKHR"))
+        return (PFN_vkVoidFunction)x4vr_AcquireNextImageKHR;
+    return real;
 }
 
 // Classic layer entry points (referenced from the manifest "functions").
