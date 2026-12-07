@@ -10229,11 +10229,18 @@ def main(path):
               for ln in lines if "gamescope window: SDL says " in ln]
     gw_loop = next((ln.split("gamescope window: ", 1)[1] for ln in lines
                     if "gamescope window: LOOP" in ln), None)
-    if gw_counts or gw_sdl:
+    # The fix (B): gamescope's first present held until SDL had shown the window.
+    gw_hold = next((ln.split("gamescope window: ", 1)[1].split(" (pid", 1)[0] for ln in lines
+                    if "gamescope window: " in ln and
+                    ("first present held" in ln or "had shown it before its first present" in ln
+                     or "hadn't shown it" in ln or "presents aren't held" in ln)), None)
+    if gw_counts or gw_sdl or gw_hold:
         span, _, rest = gw_counts[0].partition("): ") if gw_counts else ("", "", "")
         first = f"first {span}: {rest.split(';', 1)[0]}" if rest else "no count yet"
         print(f"gscope  window, {first}; SDL shown {'yes' if 'SHOWN' in gw_sdl else 'NO'}, "
               f"focus {'yes' if 'FOCUS_GAINED' in gw_sdl else 'NO'}")
+        if gw_hold:
+            print(f"gscope  the hold: {gw_hold}")
     if gw_loop:
         fails.append(f"gamescope's desktop window (issue #6): {gw_loop}")
     if fails:

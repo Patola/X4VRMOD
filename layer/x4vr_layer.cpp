@@ -11703,6 +11703,79 @@ static void window_watch_presented(VkResult r) {
     window_watch_say(lines);
 }
 
+// Issue #6's fix, B (x4vr_window_watch.hpp, PresentHold): gamescope's first present to its
+// window held until its SDL_ShowWindow has returned. Decided at the window's swapchain: only
+// for a Wayland surface under SDL's Wayland driver, the case GNOME refused, and only with the
+// injector here to say when SDL showed it. Decided once, done once.
+std::atomic<bool> g_hold_wanted{false};
+std::atomic<bool> g_hold_done{false};
+
+static void present_hold_consider(VkSurfaceKHR surface) {
+    if (g_hold_done.load(std::memory_order_acquire) ||
+        g_hold_wanted.load(std::memory_order_acquire))
+        return;
+    const char *wsi = surface_wsi(surface);
+    const char *(*drv_fn)() = nullptr;
+    void *p = dlsym(RTLD_DEFAULT, "SDL_GetCurrentVideoDriver");
+    memcpy(&drv_fn, &p, sizeof drv_fn);
+    const char *drv = drv_fn ? drv_fn() : nullptr;
+    if (!drv) {
+        g_hold_done.store(true, std::memory_order_release);
+        X4VR_LOG("gamescope window: no SDL in this process, so no hidden window to wait for — "
+                 "its presents aren't held (pid %d)",
+                 (int)getpid());
+        return;
+    }
+    if (strcmp(wsi, "wayland") != 0 || strcmp(drv, "wayland") != 0) {
+        g_hold_done.store(true, std::memory_order_release);
+        X4VR_LOG("gamescope window: its presents aren't held — a %s surface through SDL's %s "
+                 "driver, where a late show can't be refused (pid %d)",
+                 wsi, drv, (int)getpid());
+        return;
+    }
+    if (!shared_state()) {
+        g_hold_done.store(true, std::memory_order_release);
+        X4VR_LOG("gamescope window: its presents aren't held — no injector in this process to "
+                 "say when SDL shows the window (issue #6 can happen) (pid %d)",
+                 (int)getpid());
+        return;
+    }
+    g_hold_wanted.store(true, std::memory_order_release);
+}
+
+static void present_hold_first() {
+    if (!g_hold_wanted.load(std::memory_order_acquire) ||
+        g_hold_done.exchange(true, std::memory_order_acq_rel))
+        return;
+    const x4vr::Shared *sh = shared_state();
+    double held = 0.0;
+    const auto out = x4vr::PresentHold::wait(
+        [sh] { return sh->host_window_shown.load(std::memory_order_acquire) != 0; },
+        [] { return mono_now(); },
+        [] {
+            struct timespec nap = {0, 1000 * 1000};
+            nanosleep(&nap, nullptr);
+        },
+        &held);
+    switch (out) {
+    case x4vr::PresentHold::Outcome::AlreadyShown:
+        X4VR_LOG("gamescope window: SDL had shown it before its first present — nothing held "
+                 "(pid %d)",
+                 (int)getpid());
+        break;
+    case x4vr::PresentHold::Outcome::Shown:
+        X4VR_LOG("gamescope window: its first present held %.0f ms, until SDL had shown the "
+                 "window — a frame before that is what GNOME refused (issue #6) (pid %d)",
+                 held * 1e3, (int)getpid());
+        break;
+    case x4vr::PresentHold::Outcome::TimedOut:
+        X4VR_LOG("gamescope window: SDL hadn't shown it %.1f s after its first present — "
+                 "presenting anyway, and holding nothing again (issue #6 can happen) (pid %d)",
+                 held, (int)getpid());
+        break;
+    }
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL x4vr_AcquireNextImageKHR(VkDevice device, VkSwapchainKHR sc,
                                                         uint64_t timeout, VkSemaphore sem,
                                                         VkFence fence, uint32_t *index) {
@@ -11882,8 +11955,10 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateSwapchainKHR(
         X4VR_LOG("swapchain created: twenty in this process (pid %d), which isn't the game; "
                  "the gamescope window lines count the rest",
                  (int)getpid());
-    if (!g_active && r == VK_SUCCESS)
+    if (!g_active && r == VK_SUCCESS) {
         window_watch_created(ci->imageExtent.width, ci->imageExtent.height);
+        present_hold_consider(ci->surface);
+    }
     if (r == VK_SUCCESS && *out != VK_NULL_HANDLE) {
         // Recorded from sbs_ci, not ci: that is the swapchain that actually
         // exists, and its extent is what its images have.
@@ -15279,6 +15354,10 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_QueuePresentKHR(
     if (vr_blit)
         vr_finish_blit();
 
+    // Issue #6, outside the game: gamescope's first present to its window waits for SDL to
+    // have shown the window. Before the queue lock: nothing of ours is held while it waits.
+    if (!g_active)
+        present_hold_first();
     VkResult r;
     {
         // vkQueuePresentKHR is a queue operation and wants the same external

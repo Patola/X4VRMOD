@@ -63,6 +63,7 @@ Scenarios and negative controls the tests set; production never does.
 | `X4VR_MV_POOL_MIB`, `X4VR_MV_POOL_LEARN_MIB` | the doubled images' pool (`0` = every candidate) |
 | `X4VR_MIRROR_OFFSET` | where the bindless mirror's twins start |
 | `X4VR_TEST_CINEMATIC` | F6 without an injector |
+| `X4VR_TEST_SHOW_DELAY_MS` | gamescope's `SDL_ShowWindow` held back, issue #6's race made on demand (`tests/run-gamescope-show-race.sh`) |
 | `X4VR_EYE` | phase 4a's one-eye shear, for `tools/measure_parallax.py` |
 
 ## Instruments

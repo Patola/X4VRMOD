@@ -58,7 +58,9 @@ constexpr uint32_t kShareMagic = 0x52565834u;
 //     since-removed X4VR_HUD_RAY).
 // 14: `ngx_right_view`, how the injector's DLSS stubs ask the layer for the
 //     right eye's views (x4vr_ngx.hpp).
-constexpr uint32_t kShareVersion = 14u;
+// 15: `host_window_shown`, gamescope's SDL_ShowWindow returned (issue #6), in
+//     gamescope's process.
+constexpr uint32_t kShareVersion = 15u;
 
 struct Shared {
     uint32_t magic = kShareMagic;
@@ -255,6 +257,15 @@ struct Shared {
     // image a view names (injector/x4vr_ngx.hpp). The one thing here the layer writes, which
     // is why it's mutable: its handle on this struct is const.
     mutable std::atomic<uintptr_t> ngx_right_view{0};
+
+    // Issue #6, in gamescope's process (the injector and the layer are both there too): 1
+    // once gamescope's SDL_ShowWindow has returned. gamescope makes its desktop window
+    // hidden and shows it from its SDL thread when the game's window appears; its paint
+    // thread can present into the window first. Under SDL3's Wayland (sdl2-compat) a hidden
+    // window's surface has no role yet, and making one for a surface that already holds a
+    // frame is a protocol error: GNOME closed gamescope's connection, and the window never
+    // showed. The layer holds the window's presents until this is set (x4vr_window_watch.hpp).
+    std::atomic<uint32_t> host_window_shown{0};
 };
 
 // ---- the camera block, as one consistent snapshot ------------------------

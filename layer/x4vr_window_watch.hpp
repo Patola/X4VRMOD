@@ -200,4 +200,43 @@ class WindowWatch {
     bool loop_said_ = false;
 };
 
+// Issue #6's fix, B: gamescope's presents to its window held until SDL has shown it.
+//
+// The reports' gamescope output named the cause: `xdg_wm_base#47: error 4: wl_surface@42
+// already has a buffer committed`, then `Wayland display connection closed by server`.
+// gamescope 3.17 makes its desktop window hidden and shows it from its SDL thread when the
+// game's window appears; its paint thread can present a frame into the window first. Under
+// SDL3's Wayland (sdl2-compat) a hidden window's surface has no role, SDL_ShowWindow makes
+// one, and making one for a surface that already holds a frame is a protocol error. GNOME
+// closed the connection; the window never showed, and every present after it failed. One
+// start in two, about 3 s in, where the good starts showed the window.
+//
+// So the layer, in gamescope's process, holds a present to the window until the injector
+// has seen SDL_ShowWindow return (Shared::host_window_shown), and gives up after kTimeout,
+// presenting as before and holding nothing again: gamescope's paint thread is never held
+// longer than that, once. Only the first show: gamescope hides the window when the game
+// goes, and holding at the end could only delay its exit.
+struct PresentHold {
+    static constexpr double kTimeout = 2.0; // seconds
+    enum class Outcome { AlreadyShown, Shown, TimedOut };
+
+    // `shown()` reads the flag, `now()` the clock in seconds, `nap()` sleeps briefly.
+    // `held` is how long it waited.
+    template <class Shown, class Now, class Nap>
+    static Outcome wait(Shown shown, Now now, Nap nap, double *held) {
+        const double t0 = now();
+        *held = 0.0;
+        if (shown())
+            return Outcome::AlreadyShown;
+        for (;;) {
+            nap();
+            *held = now() - t0;
+            if (shown())
+                return Outcome::Shown;
+            if (*held >= kTimeout)
+                return Outcome::TimedOut;
+        }
+    }
+};
+
 } // namespace x4vr

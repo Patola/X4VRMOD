@@ -133,6 +133,39 @@ int main() {
                   std::to_string(n) + " swapchains in a period: " + (n >= 50 ? "the loop" : "no loop"));
         }
     }
+    {
+        // The fix's hold (PresentHold): a fake clock that each nap moves 1 ms, a flag set at
+        // `show` seconds (never, if negative).
+        using x4vr::PresentHold;
+        auto run = [](double show, int *naps) {
+            double t = 0.0;
+            *naps = 0;
+            double held = -1.0;
+            const auto out = PresentHold::wait([&] { return show >= 0.0 && t >= show; },
+                                               [&] { return t; },
+                                               [&] {
+                                                   t += 0.001;
+                                                   ++*naps;
+                                               },
+                                               &held);
+            return std::make_pair(out, held);
+        };
+        int naps = 0;
+        auto r = run(0.0, &naps);
+        check(r.first == PresentHold::Outcome::AlreadyShown && r.second == 0.0 && naps == 0,
+              "hold: shown before the first present, nothing held");
+        r = run(0.3, &naps);
+        check(r.first == PresentHold::Outcome::Shown && r.second >= 0.3 && r.second < 0.302,
+              "hold: shown 0.3 s on, held until then: " + std::to_string(r.second));
+        r = run(-1.0, &naps);
+        check(r.first == PresentHold::Outcome::TimedOut &&
+                  r.second >= PresentHold::kTimeout && r.second < PresentHold::kTimeout + 0.002 &&
+                  naps <= 2002,
+              "hold: never shown, it gives up at the timeout: " + std::to_string(r.second));
+        r = run(1.9995, &naps);
+        check(r.first == PresentHold::Outcome::Shown,
+              "hold: shown just inside the timeout still counts as shown");
+    }
     printf(g_fail ? "%d case(s) FAILED\n" : "all cases passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

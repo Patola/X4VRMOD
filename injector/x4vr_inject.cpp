@@ -6991,6 +6991,44 @@ static void note_host_window_event(const void *event) {
                  k == 80 ? "; from here on every 500th" : "", (int)getpid());
 }
 
+// Issue #6's fix, B: in gamescope's process, when SDL_ShowWindow has RETURNED, the window has
+// its role and its first configure, and a frame may go into it. The layer holds gamescope's
+// first present to it until then (Shared::host_window_shown, x4vr_window_watch.hpp). SDL2's
+// returns void and SDL3's bool; the caller of the first ignores what comes back.
+// X4VR_TEST_SHOW_DELAY_MS (tests/run-gamescope-show-race.sh only): the show held back by so
+// much, as a slow SDL thread is, so the race issue #6 lost on GNOME can be made on demand.
+bool SDL_ShowWindow(void *win) {
+    static auto real_fn = real<bool (*)(void *)>("SDL_ShowWindow");
+    if (this_is_the_game())
+        return real_fn(win);
+    static const long delay_ms = [] {
+        const char *e = getenv("X4VR_TEST_SHOW_DELAY_MS");
+        return e ? strtol(e, nullptr, 10) : 0L;
+    }();
+    if (delay_ms > 0) {
+        X4VR_LOG("gamescope window: SDL_ShowWindow held back %ld ms (X4VR_TEST_SHOW_DELAY_MS) "
+                 "(pid %d)",
+                 delay_ms, (int)getpid());
+        struct timespec nap = {delay_ms / 1000, (delay_ms % 1000) * 1000000L};
+        nanosleep(&nap, nullptr);
+    }
+    const bool r = real_fn(win);
+    if (x4vr_shared_state()->host_window_shown.exchange(1, std::memory_order_acq_rel) == 0)
+        X4VR_LOG("gamescope window: SDL_ShowWindow returned — a frame may go into it now "
+                 "(pid %d)",
+                 (int)getpid());
+    return r;
+}
+
+// Logged only: gamescope hides its window when the game's goes. The layer's hold is for the
+// first show alone, so nothing waits on this.
+bool SDL_HideWindow(void *win) {
+    static auto real_fn = real<bool (*)(void *)>("SDL_HideWindow");
+    if (!this_is_the_game())
+        X4VR_LOG("gamescope window: SDL_HideWindow (pid %d)", (int)getpid());
+    return real_fn(win);
+}
+
 bool SDL_WaitEvent(void *event) {
     static auto real_fn = real<bool (*)(void *)>("SDL_WaitEvent");
     const bool r = real_fn(event);

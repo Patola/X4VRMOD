@@ -63,6 +63,8 @@ run xr-exit timeout 300 bash tests/run-xr-exit.sh
 run xr-asked-lists timeout 600 bash tests/run-xr-asked-lists.sh
 # X4's field fitted to the headset, through `x4vrmod run`; its last part wants Monado too.
 run launcher-fit timeout 300 bash tests/run-launcher-fit.sh
+# Issue #6's race in a real gamescope: opens desktop windows, so only with X4VR_TEST_GAMESCOPE=1.
+run gamescope-show-race timeout 120 bash tests/run-gamescope-show-race.sh
 
 lvp=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1)
 if [ -n "$lvp" ]; then

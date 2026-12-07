@@ -321,6 +321,15 @@ want "gamescope window loop, never shown -> FAIL" /tmp/census-gwloop.log FAIL \
     "gamescope's desktop window (issue #6): LOOP — its swapchain was made 351 times in 10 s"
 want "...and said NOT shown" /tmp/census-gwloop.log gscope "SDL shown NO, focus NO"
 absent "a run from before issue #6's instrument -> silent" "$BASE" gscope
+gwheld='[  224300.002] layer   gamescope window: its first present held 786 ms, until SDL had shown the window — a frame before that is what GNOME refused (issue #6) (pid 77)'
+plant /tmp/census-gwheld.log "$gwgood1" "$gwgood2" "$gwgood3" "$gwheld"
+want "the fix held the first present -> said" /tmp/census-gwheld.log "gscope  the hold" \
+    "its first present held 786 ms, until SDL had shown the window"
+gwgaveup='[  224302.000] layer   gamescope window: SDL hadn'"'"'t shown it 2.0 s after its first present — presenting anyway, and holding nothing again (issue #6 can happen) (pid 77)'
+plant /tmp/census-gwgaveup.log "$gwgaveup" "$gwloop1" "$gwloop2"
+want "the fix gave up, then the loop -> said, and FAIL" /tmp/census-gwgaveup.log "gscope  the hold" \
+    "hadn't shown it 2.0 s after its first present"
+want "...the loop still FAILs" /tmp/census-gwgaveup.log FAIL "issue #6"
 # ------------------------------------------------ issue #7: the runtime's Vulkan lists
 oldld='[  224300.000] layer   vk: the Vulkan loader is 1.4.309, older than 1.4.345: the runtime is not asked inside its lock'
 asked='[  224300.001] layer   vr: the runtime'"'"'s Vulkan extensions as `x4vrmod run` asked them of SteamVR/OpenXR before X4 started, outside the loader'"'"'s lock (issue #7): 5 for the instance, 8 for the device'
