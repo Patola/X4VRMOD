@@ -1641,3 +1641,15 @@ The harness had reproduced the hang first: the layer from before the fix, on the
 ```
 LD_LIBRARY_PATH=/tmp/x4vr-vulkan-1.4.309 X4VR_TAKE=512 X4VR_LOG=/tmp/x4vr-take512.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
 ```
+
+**Take 513 (desktop: Steam Frame through SteamVR), 2816, no upscaler (2026-12-09):** issue #3's
+declared-pose test, its positive control (76454cc's code, built as `7136585-dirty`). With
+`X4VR_TEST_DECLARE_NUDGE=5` the declared yaw turned 5 deg in every other 10 s phase: 17 phases, 8
+turned. Patola: the jumps were very clearly visible, so a headset that reprojects from the
+declared pose shows the test, and a G2 user seeing nothing would mean SteamVR's direct mode
+ignores the pose. PASS. The issue #6 hold, on KDE: "SDL had shown it before its first present —
+nothing held".
+
+```
+X4VR_TAKE=513 X4VR_LOG=/tmp/x4vr-take513.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_TEST_DECLARE_NUDGE=5 build/launcher/x4vrmod run
+```
