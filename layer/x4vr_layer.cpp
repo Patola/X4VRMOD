@@ -57,6 +57,7 @@
 #include "x4vr_fog_march.hpp"
 #include "x4vr_gpu_timer.hpp"
 #include "x4vr_window_watch.hpp"
+#include "x4vr_declare_nudge.hpp"
 #include "vr_loading_assets.hpp"
 #include "../common/x4vr_env.hpp"
 #include "../common/x4vr_share.hpp"
@@ -17448,6 +17449,49 @@ static void declpair_in_turn(void *) {
 // leaving the declaration as built, and reported each phase, until the knob cleanup of
 // 2026-12-03.
 
+// Issue #3's test (x4vr_declare_nudge.hpp): X4VR_TEST_DECLARE_NUDGE=<degrees> turns the
+// declared orientation by that much yaw in every other 10 s phase, the last thing done to the
+// declaration before xrEndFrame. Unset or 0, nothing.
+static float declare_nudge_deg() {
+    static const float v = [] {
+        const char *e = getenv("X4VR_TEST_DECLARE_NUDGE");
+        return e && *e ? strtof(e, nullptr) : 0.f;
+    }();
+    return v;
+}
+
+static void declare_in_turn(void *user) {
+    declpair_in_turn(user);
+    const float deg = declare_nudge_deg();
+    TurnFix &t = g_turnfix;
+    if (deg == 0.f || !t.armed || !t.pv)
+        return;
+    static double t0 = -1.0;
+    static long last = -1;
+    const double now = mono_now();
+    if (t0 < 0.0)
+        t0 = now;
+    const long ph = x4vr::declnudge::phase(t0, now);
+    const bool on = x4vr::declnudge::nudged(ph);
+    if (ph != last) {
+        last = ph;
+        if (ph < 200)
+            X4VR_LOG("declnudge: phase %ld at %.1f s, %s (X4VR_TEST_DECLARE_NUDGE) — a runtime "
+                     "that uses the declared pose shows the picture %s now",
+                     ph, now - t0,
+                     on ? "the declared yaw turned" : "the declaration as built",
+                     on ? "jumping sideways" : "jumping back");
+    }
+    if (!on)
+        return;
+    for (uint32_t e = 0; e < 2; e++) {
+        auto &o = t.pv[e].pose.orientation;
+        float q[4] = {o.x, o.y, o.z, o.w};
+        x4vr::declnudge::yaw_turn(q, deg);
+        o = {q[0], q[1], q[2], q[3]};
+    }
+}
+
 void vr_thread() {
     // This thread only talks to the runtime: whatever is made on it is the
     // runtime's (SteamVR made the panel's mipmapped copies in its first frames, take 428).
@@ -18611,7 +18655,7 @@ void vr_thread() {
                                                       : "xrEndFrame");
             const double t_end = mono_now();
             x4vr::xr::frame_end(g_vrs.session, layers, layer_count,
-                                layer_count ? declpair_in_turn : nullptr, nullptr);
+                                layer_count ? declare_in_turn : nullptr, nullptr);
             if (layer_count) {
                 const auto us = (uint64_t)((mono_now() - t_end) * 1.0e6);
                 for (CopyStat *c : {&g_copystat}) {

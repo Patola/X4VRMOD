@@ -292,6 +292,8 @@ add_executable(x4vr_test_extview extview.cpp)
 add_executable(x4vr_test_head6 head6.cpp)
 # When X4 is being played: its game clock. Self-checking.
 add_executable(x4vr_test_gameclock gameclock.cpp)
+# Issue #3's test: the declared yaw turned in every other phase. Self-checking.
+add_executable(x4vr_test_declare_nudge declare_nudge.cpp)
 # Issue #6: gamescope's window watched from its own process, a good start and the loop.
 # Self-checking.
 add_executable(x4vr_test_window_watch window_watch.cpp)

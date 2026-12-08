@@ -10243,6 +10243,17 @@ def main(path):
             print(f"gscope  the hold: {gw_hold}")
     if gw_loop:
         fails.append(f"gamescope's desktop window (issue #6): {gw_loop}")
+    # Issue #3's test (X4VR_TEST_DECLARE_NUDGE): the declared yaw turned in every other 10 s
+    # phase. A runtime that uses the declared pose shows the picture jumping at each switch;
+    # what the player saw is the result, so this only says the test ran and how long.
+    nudge = [ln for ln in lines if "declnudge: phase" in ln]
+    if nudge:
+        on = sum("the declared yaw turned" in ln for ln in nudge)
+        deg = re.search(r"X4VR_TEST_DECLARE_NUDGE=(-?[\d.]+)", text)
+        print(f"nudge   {len(nudge)} phase(s), {on} of them with the declared yaw turned by "
+              f"{deg.group(1) if deg else '?'} deg (X4VR_TEST_DECLARE_NUDGE) — the picture "
+              f"jumping sideways at each switch is the runtime using the declared pose; "
+              f"what the player saw decides it")
     if fails:
         for f in fails:
             print(f"FAIL  {f}")

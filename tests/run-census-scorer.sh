@@ -330,6 +330,12 @@ plant /tmp/census-gwgaveup.log "$gwgaveup" "$gwloop1" "$gwloop2"
 want "the fix gave up, then the loop -> said, and FAIL" /tmp/census-gwgaveup.log "gscope  the hold" \
     "hadn't shown it 2.0 s after its first present"
 want "...the loop still FAILs" /tmp/census-gwgaveup.log FAIL "issue #6"
+# ------------------------------------------------ issue #3's declared-pose test
+n0='[  224300.000] layer   declnudge: phase 0 at 0.0 s, the declaration as built (X4VR_TEST_DECLARE_NUDGE) — a runtime that uses the declared pose shows the picture jumping back now'
+n1='[  224310.000] layer   declnudge: phase 1 at 10.0 s, the declared yaw turned (X4VR_TEST_DECLARE_NUDGE) — a runtime that uses the declared pose shows the picture jumping sideways now'
+plant_env /tmp/census-nudge.log 's/X4VR_VR=1/X4VR_VR=1 X4VR_TEST_DECLARE_NUDGE=5/' "$n0" "$n1"
+want "the declared-pose test ran -> said" /tmp/census-nudge.log nudge "2 phase(s), 1 of them with the declared yaw turned by 5 deg"
+absent "no declared-pose test -> silent" "$BASE" nudge
 # ------------------------------------------------ issue #7: the runtime's Vulkan lists
 oldld='[  224300.000] layer   vk: the Vulkan loader is 1.4.309, older than 1.4.345: the runtime is not asked inside its lock'
 asked='[  224300.001] layer   vr: the runtime'"'"'s Vulkan extensions as `x4vrmod run` asked them of SteamVR/OpenXR before X4 started, outside the loader'"'"'s lock (issue #7): 5 for the instance, 8 for the device'
