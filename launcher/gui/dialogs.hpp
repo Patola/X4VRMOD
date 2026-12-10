@@ -75,8 +75,11 @@ class AdvancedDialog : public QDialog {
 public:
     // `headset`: the system name the VR runtime last gave, or ""; `fields`: what earlier
     // sessions' headsets showed (past_fields), for what the field of view is when it's off.
+    // `fit_margin`: how far past the headset's field X4's is fitted (kReprojectMarginDeg where
+    // the mod turns each picture itself), as `x4vrmod run` will.
     AdvancedDialog(const Profile &profile, QWidget *parent, const std::string &headset = "",
-                   const std::vector<HeadsetField> &fields = {});
+                   const std::vector<HeadsetField> &fields = {},
+                   double fit_margin = kFitMarginDeg);
     // Applies to `p`, returning "" or what was wrong; `p` is unchanged on an error.
     QString apply(Profile &p) const;
 

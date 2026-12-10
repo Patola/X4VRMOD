@@ -10243,6 +10243,49 @@ def main(path):
             print(f"gscope  the hold: {gw_hold}")
     if gw_loop:
         fails.append(f"gamescope's desktop window (issue #6): {gw_loop}")
+    # Issue #3: the mod turning each picture to the head itself (common/x4vr_reproject.hpp).
+    # On only where SteamVR drives the headset itself; every other setup keeps today's frames,
+    # and a take on one that has it on, unless X4VR_SELF_REPROJECT=on asked, FAILs: the two
+    # facts checked here are the ones Patola's own setups are (another runtime, or SteamVR
+    # streaming), so the rule's unit test (tests/self_reproject.cpp) has a guard in every take.
+    rp_at = next((k for k, ln in enumerate(lines)
+                  if " reproject: ON" in ln or " reproject: off" in ln), None)
+    rp = lines[rp_at].split(" reproject: ", 1)[1] if rp_at is not None else None
+    if rp:
+        print(f"reproj  {rp.strip()[:160]}")
+        forced = bool(run and re.search(r"\bX4VR_SELF_REPROJECT=on\b", run))
+        # The runtime and the headset it decided for: the lines just before the decision,
+        # which is made as the runtime opens.
+        rtn = sysn = None
+        for ln in reversed(lines[:rp_at]):
+            if rtn is None:
+                rtn = re.search(r'xr: runtime "([^"]*)"', ln)
+            if sysn is None:
+                sysn = re.search(r'xr: system "([^"]*)"', ln)
+            if rtn and sysn:
+                break
+        rt_name = rtn.group(1) if rtn else ""
+        drv = sysn.group(1).split(" : ", 1)[1] if sysn and " : " in sysn.group(1) else ""
+        left_alone = (not rt_name.startswith("SteamVR") or drv in ("cv", "oculus", "alvr")
+                      or drv.startswith("cv "))
+        if rp.startswith("ON") and not forced and left_alone:
+            fails.append(f"self-reprojection switched itself on for {rt_name or '?'}"
+                         f"{' : ' + drv if drv else ''}, a setup that turns the picture by "
+                         f"its declared pose (issue #3's rule gone wrong)")
+        rpf = [re.search(r"reproject \((\w+)\): (\d+) headset frame\(s\) redrawn turned to the "
+                         r"head, (\d+) with a new picture and (\d+) with the same one again; "
+                         r"turned ([\d.]+) deg on average, ([\d.]+) at most; (\d+) frame", ln)
+               for ln in lines if "reproject (" in ln]
+        rpf = [m for m in rpf if m]
+        if rpf:
+            m = rpf[-1]
+            n, fresh, again, missed = (int(m.group(k)) for k in (2, 3, 4, 7))
+            print(f"reproj  {n} headset frames redrawn ({fresh} new pictures, {again} the same "
+                  f"one again), turned {m.group(5)} deg on average, {m.group(6)} at most; "
+                  f"{missed} without a redraw")
+            if n and missed > 0.01 * (n + missed):
+                fails.append(f"self-reprojection: {missed} of {n + missed} headset frames went "
+                             f"without their redraw (more than 1%)")
     # Issue #3's test (X4VR_TEST_DECLARE_NUDGE): the declared yaw turned in every other 10 s
     # phase. A runtime that uses the declared pose shows the picture jumping at each switch;
     # what the player saw is the result, so this only says the test ran and how long.

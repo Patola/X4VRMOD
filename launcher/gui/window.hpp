@@ -141,6 +141,7 @@ private:
     std::vector<SessionMemory> m_past;  // what earlier sessions had, newest first
     std::vector<HeadsetField> m_fields; // ...and what their headsets showed
     std::string m_headsetSystem;        // the headset the runtime last named
+    std::string m_headsetRuntime;       // ...and that runtime's name
     bool m_pastAsked = false;
     QTimer *m_timer = nullptr;
     int m_checksDone = 0, m_ticks = 0;

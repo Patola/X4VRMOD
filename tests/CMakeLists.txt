@@ -292,6 +292,8 @@ add_executable(x4vr_test_extview extview.cpp)
 add_executable(x4vr_test_head6 head6.cpp)
 # When X4 is being played: its game clock. Self-checking.
 add_executable(x4vr_test_gameclock gameclock.cpp)
+# Issue #3: which headsets the mod turns each picture for itself. Self-checking.
+add_executable(x4vr_test_self_reproject self_reproject.cpp)
 # Issue #3's test: the declared yaw turned in every other phase. Self-checking.
 add_executable(x4vr_test_declare_nudge declare_nudge.cpp)
 # Issue #6: gamescope's window watched from its own process, a good start and the loop.

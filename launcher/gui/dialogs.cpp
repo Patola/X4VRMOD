@@ -420,14 +420,14 @@ static QString fov_auto_text(const std::string &headset, const FovChoice &c) {
 }
 
 AdvancedDialog::AdvancedDialog(const Profile &profile, QWidget *parent, const std::string &headset,
-                               const std::vector<HeadsetField> &fields)
+                               const std::vector<HeadsetField> &fields, double fit_margin)
     : QDialog(parent), m_fov(new QDoubleSpinBox(this)),
       m_fovSet(new QCheckBox(qtr("Field of view"), this)), m_env(new QPlainTextEdit(this)) {
     setWindowTitle(qtr("Advanced"));
     setMinimumWidth(520);
     auto *box = new QVBoxLayout(this);
     auto *fovRow = new QHBoxLayout;
-    const FovChoice fit = choose_fov(fields, headset);
+    const FovChoice fit = choose_fov(fields, headset, fit_margin);
     m_fovAuto = fit.fov;
     m_fov->setRange(0.5, 2.5);
     m_fov->setDecimals(4);

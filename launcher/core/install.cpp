@@ -7,6 +7,7 @@
 #include "x4vr_i18n.hpp"
 #include "x4vr_launcher.hpp"
 
+#include "../../common/x4vr_reproject.hpp"
 #include "../../common/x4vr_xr_asked.hpp"
 
 #include <dirent.h>
@@ -496,7 +497,12 @@ static void fit_field(const std::string &home, const XrProbe &asked) {
     const XrProbe p = asked.status != XrStatus::NotRun ? asked : xr_probe_child(10000);
     if (p.status != XrStatus::Ready)
         return;
-    const FovChoice c = choose_fov(past, p.system);
+    // Where the mod will turn each picture itself, X4's field keeps a margin past the headset's.
+    const bool turned = x4vr::reproject::decide(
+                            x4vr::reproject::mode_from(getenv("X4VR_SELF_REPROJECT")),
+                            p.runtime.c_str(), p.system.c_str())
+                            .on;
+    const FovChoice c = choose_fov(past, p.system, turned ? kReprojectMarginDeg : kFitMarginDeg);
     if (c.system.empty() || c.fov == kDefaultFov)
         return;
     char v[32], w[32];

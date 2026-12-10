@@ -1681,6 +1681,23 @@ static void test_field() {
     HeadsetField tiny;
     session_field(field_log("T", "eye0 l=-10.00 r=10.00 u=10.00 d=-10.00, eye1 l=-10.00 r=10.00 u=10.00 d=-10.00"), &tiny);
     check(fitted_fov(tiny) == kFitFloorFov, "...and never under 80 degrees, whatever a runtime says");
+    {
+        // Self-reprojection (issue #3): the G2's field through SteamVR, as ShotBotv13's sessions
+        // gave it. With the usual 0.1 degree X4 narrows to it; where the mod turns each picture
+        // itself the margin is 5 degrees, past X4's own 55, so X4 keeps its 110 -- it narrows
+        // less, and never widens.
+        HeadsetField g2s;
+        g2s.system = "SteamVR/OpenXR : Windows Mixed Reality (holographic)";
+        const float e0[4] = {-52.67f, 41.49f, 46.32f, -46.28f}, e1[4] = {-41.49f, 52.67f, 46.32f, -46.28f};
+        for (int k = 0; k < 4; k++)
+            g2s.deg[0][k] = e0[k], g2s.deg[1][k] = e1[k];
+        check(fitted_fov(g2s) < kDefaultFov && fitted_fov(g2s, kReprojectMarginDeg) == kDefaultFov,
+              "fit: the G2 through SteamVR narrows X4 at 0.1 deg, keeps X4's 110 at the "
+              "reprojection margin");
+        check(choose_fov({g2s}, g2s.system, kReprojectMarginDeg).fov == kDefaultFov &&
+                  choose_fov({g2s}, g2s.system).fov == fitted_fov(g2s),
+              "fit: choose_fov passes the margin on, and without it is what it was");
+    }
     HeadsetField h;
     check(!session_field("[ 1.0] layer   nothing of the sort\n", &h), "field: a log without it says nothing");
     check(!session_field(field_log("S", "eye0 l=-40.00 r=40.00 u=40.00 d=-40.00").substr(0, 120), &h),

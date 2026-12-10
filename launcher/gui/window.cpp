@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH x4vrmod-linking-exception
 #include "window.hpp"
 
+#include "../../common/x4vr_reproject.hpp"
+
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -753,8 +755,10 @@ void Window::requestChecks(bool forceVr) {
                     m_past = past;
                     m_fields = fields;
                 }
-                if (ask && xr.status == XrStatus::Ready)
+                if (ask && xr.status == XrStatus::Ready) {
                     m_headsetSystem = xr.system;
+                    m_headsetRuntime = xr.runtime;
+                }
                 if (card.budget_mb)
                     cardMemory(card);
                 if (steamvrChanged || asksChanged || eyeNote() != noted) {
@@ -1139,7 +1143,14 @@ void Window::launchOptions() {
 }
 
 void Window::advanced() {
-    AdvancedDialog d(m_profile, this, m_headsetSystem, m_fields);
+    // The margin `x4vrmod run` fits X4's field with: wider where the mod turns each picture
+    // itself (common/x4vr_reproject.hpp, issue #3).
+    const bool turned = x4vr::reproject::decide(
+                            x4vr::reproject::mode_from(getenv("X4VR_SELF_REPROJECT")),
+                            m_headsetRuntime.c_str(), m_headsetSystem.c_str())
+                            .on;
+    AdvancedDialog d(m_profile, this, m_headsetSystem, m_fields,
+                     turned ? kReprojectMarginDeg : kFitMarginDeg);
     while (d.exec() == QDialog::Accepted) {
         const QString err = d.apply(m_profile);
         if (err.isEmpty()) {

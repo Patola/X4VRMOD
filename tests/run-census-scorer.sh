@@ -330,6 +330,34 @@ plant /tmp/census-gwgaveup.log "$gwgaveup" "$gwloop1" "$gwloop2"
 want "the fix gave up, then the loop -> said, and FAIL" /tmp/census-gwgaveup.log "gscope  the hold" \
     "hadn't shown it 2.0 s after its first present"
 want "...the loop still FAILs" /tmp/census-gwgaveup.log FAIL "issue #6"
+# ------------------------------------------------ issue #3's self-reprojection
+rpon='[  224300.000] layer   reproject: ON, the mod turns each picture to the head at every headset frame — SteamVR driving the headset itself (Windows Mixed Reality (holographic)), whose compositor doesn'"'"'t turn the picture by its declared pose'
+rpoff='[  224300.000] layer   reproject: off — SteamVR streaming to the headset (cv), which turns the picture by its declared pose'
+rpstat='[  224400.000] layer   reproject (final): 9000 headset frame(s) redrawn turned to the head, 6000 with a new picture and 3000 with the same one again; turned 0.80 deg on average, 6.10 at most; 2 frame(s) without a redraw'
+rpmiss='[  224400.000] layer   reproject (final): 9000 headset frame(s) redrawn turned to the head, 6000 with a new picture and 3000 with the same one again; turned 0.80 deg on average, 6.10 at most; 400 frame(s) without a redraw'
+g2rt='[  224299.000] layer   xr: runtime "SteamVR/OpenXR" 2.19.6, instance at api 1.0'
+g2sys='[  224299.001] layer   xr: system "SteamVR/OpenXR : Windows Mixed Reality (holographic)" — max swapchain 8192x8192'
+wvrt='[  224299.000] layer   xr: runtime "WiVRn" 26.2.0, instance at api 1.0'
+plant /tmp/census-rp-g2.log "$g2rt" "$g2sys" "$rpon" "$rpstat"
+want "reprojection on for the G2 through SteamVR -> said" /tmp/census-rp-g2.log reproj "9000 headset frames redrawn (6000 new pictures, 3000 the same one again)"
+if python3 tools/score_run.py /tmp/census-rp-g2.log 2>&1 | grep -qE "^FAIL.*(reprojection|redraw)"; then
+    bad "reprojection on for the G2 -> still FAILs"
+else
+    ok "reprojection on for the G2 -> no FAIL"
+fi
+plant /tmp/census-rp-wivrn.log "$wvrt" "$rpon" "$rpstat"
+want "reprojection on under WiVRn, not asked -> FAIL" /tmp/census-rp-wivrn.log FAIL "switched itself on for WiVRn"
+plant_env /tmp/census-rp-forced.log 's/X4VR_VR=1/X4VR_VR=1 X4VR_SELF_REPROJECT=on/' "$wvrt" "$rpon" "$rpstat"
+if python3 tools/score_run.py /tmp/census-rp-forced.log 2>&1 | grep -qE "^FAIL.*switched itself on"; then
+    bad "reprojection forced on under WiVRn -> still FAILs"
+else
+    ok "reprojection forced on under WiVRn -> no FAIL"
+fi
+plant /tmp/census-rp-miss.log "$g2rt" "$g2sys" "$rpon" "$rpmiss"
+want "reprojection missing its redraw on 4% of frames -> FAIL" /tmp/census-rp-miss.log FAIL "400 of 9400 headset frames went without their redraw"
+plant /tmp/census-rp-off.log "$rpoff"
+want "reprojection off -> said" /tmp/census-rp-off.log reproj "off — SteamVR streaming to the headset (cv)"
+absent "a run from before self-reprojection -> silent" "$BASE" reproj
 # ------------------------------------------------ issue #3's declared-pose test
 n0='[  224300.000] layer   declnudge: phase 0 at 0.0 s, the declaration as built (X4VR_TEST_DECLARE_NUDGE) — a runtime that uses the declared pose shows the picture jumping back now'
 n1='[  224310.000] layer   declnudge: phase 1 at 10.0 s, the declared yaw turned (X4VR_TEST_DECLARE_NUDGE) — a runtime that uses the declared pose shows the picture jumping sideways now'

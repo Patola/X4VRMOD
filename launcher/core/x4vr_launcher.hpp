@@ -365,6 +365,10 @@ constexpr double kDefaultFov = 1.4917;
 constexpr double kFovDegrees = 73.7399;
 // X4's half-field reaches this far past the headset's widest angle, for rounding.
 constexpr double kFitMarginDeg = 0.1;
+// ...and this far where the mod turns each picture to the head itself (common/x4vr_reproject.hpp,
+// issue #3): a picture up to a few frames old, turned, needs X4's field past the headset's, or
+// the turn shows its edge. It only narrows less: never past X4's default.
+constexpr double kReprojectMarginDeg = 5.0;
 // Less narrowing than this a side keeps X4's default exactly.
 constexpr double kFitLeastDeg = 0.5;
 // Never narrower than 80 degrees, whatever a runtime says.
@@ -382,7 +386,7 @@ std::vector<HeadsetField> past_fields(const std::string &home, size_t max = 8);
 double widest_deg(const HeadsetField &h);
 // X4VR_FOV for it: X4's 110 narrowed to its widest angle and kFitMarginDeg, or X4's default
 // where that narrows by less than kFitLeastDeg a side, or it needs 110 or more.
-double fitted_fov(const HeadsetField &h);
+double fitted_fov(const HeadsetField &h, double margin_deg = kFitMarginDeg);
 // Whether any of them would have X4 narrower: if none, nothing needs asking the runtime.
 bool any_narrower(const std::vector<HeadsetField> &past);
 struct FovChoice {
@@ -391,7 +395,8 @@ struct FovChoice {
     std::string system; // the headset it was fitted from; "" = none seen, X4's default
 };
 // For the headset named `system`, from the newest of `past` that's the same one.
-FovChoice choose_fov(const std::vector<HeadsetField> &past, const std::string &system);
+FovChoice choose_fov(const std::vector<HeadsetField> &past, const std::string &system,
+                     double margin_deg = kFitMarginDeg);
 double fov_degrees(double fov);
 
 // -------------------------------------------------- install, uninstall and run

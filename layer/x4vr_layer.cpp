@@ -49,6 +49,7 @@
 #include "../common/x4vr_spirv.hpp"
 #include "../common/x4vr_guard.hpp"
 #include "../common/x4vr_field.hpp"
+#include "../common/x4vr_reproject.hpp"
 #include "../common/x4vr_view.hpp"
 #include "../common/x4vr_immortal.hpp"
 #include "x4vr_sbs.hpp"
@@ -15929,6 +15930,10 @@ void vr_on_state(void *, XrSessionState s) {
     }
 }
 
+// Issue #3, self-reprojection (common/x4vr_reproject.hpp): decided below, once the runtime is
+// open; the copy ring's section holds the rest of its state.
+static bool g_reproject = false;
+
 // Called from vkCreateInstance, before the down-chain create. That ordering is
 // the whole reason this lives here: the runtime decides X4's instance
 // extensions, and it has to decide them before the instance exists.
@@ -15974,6 +15979,21 @@ bool vr_open_runtime() {
         X4VR_LOG("vr: NO SESSION THIS RUN — %s. X4 continues flat.",
                  g_vrs.rt.last_error.c_str());
         return false;
+    }
+    {
+        const auto d = x4vr::reproject::decide(
+            x4vr::reproject::mode_from(getenv("X4VR_SELF_REPROJECT")), g_vrs.rt.runtime_name,
+            g_vrs.rt.system_name);
+        g_reproject = d.on && !ui_layer_enabled();
+        if (d.on && !g_reproject)
+            X4VR_LOG("reproject: off — %s, but the UI layer experiment (X4VR_UI_LAYER) copies "
+                     "past the mod's own images, which this redraws from",
+                     d.why.c_str());
+        else
+            X4VR_LOG("reproject: %s — %s", g_reproject
+                         ? "ON, the mod turns each picture to the head at every headset frame"
+                         : "off",
+                     d.why.c_str());
     }
     return true;
 }
@@ -16606,6 +16626,21 @@ static void ring_stat_line(const char *head, const RingStat &c, double secs) {
 // Per X4 frame, on X4's present thread: through the mod's images (true), or
 // straight into the runtime's with its queue waiting for the copy (rc8).
 static bool copy_ring_on() {
+    if (g_reproject) {
+        // Self-reprojection redraws from the mod's own image at every headset frame, whichever
+        // queue the runtime has.
+        g_ring_asked = true;
+        if (g_ring_t0 == 0.0)
+            g_ring_t0 = mono_now();
+        static bool said = false;
+        if (!said) {
+            said = true;
+            X4VR_LOG("copyring: ON for self-reprojection — X4's picture goes into the mod's own "
+                     "images, and each headset frame is redrawn from the newest%s",
+                     g_vr_share_queue ? " (on the queue the runtime shares with X4)" : "");
+        }
+        return true;
+    }
     if (g_vr_share_queue) {
         static bool said = false;
         if (!said) {
@@ -16651,6 +16686,8 @@ static void ring_advance_locked() {
             s.state = x4vr::CopyRing::State::Free;
         else if (s.state == x4vr::CopyRing::State::Writing && g_ring.done(s.written))
             s.state = x4vr::CopyRing::State::Ready;
+        else if (s.state == x4vr::CopyRing::State::Retiring && !g_ring.reading(i))
+            s.state = x4vr::CopyRing::State::Free;
     }
 }
 
@@ -16662,7 +16699,7 @@ static bool ring_ensure() {
         return false;
     std::string why;
     if (!g_ring.build(g_vrs.sc.format, {g_vrs.sc.width, g_vrs.sc.height}, 2, g_vrs.queue_family,
-                      &why)) {
+                      &why, g_reproject)) {
         g_ring_failed = true;
         X4VR_LOG("copyring: NOT built — %s; rc8's way all session", why.c_str());
         return false;
@@ -16700,8 +16737,10 @@ static int ring_claim() {
             pick = ready;
             ring_count(&RingStat::dropped);
         }
-        if (pick >= 0)
+        if (pick >= 0) {
             g_ring.slot(pick).state = x4vr::CopyRing::State::Claimed;
+            g_ring.slot(pick).sampling = false; // the composite writes it from UNDEFINED
+        }
     }
     // Claimed: nobody else touches its fences. Unsignalled for the composite.
     if (pick >= 0)
@@ -16739,8 +16778,191 @@ static bool g_ring_owed = false, g_ring_waited = false;
 static uint32_t g_ring_idx = 0;
 static int g_ring_res = -1;
 
+// Issue #3, self-reprojection (common/x4vr_reproject.hpp): decided when the runtime opened.
+// When on, the copy ring keeps the picture on show (Shown) and the frame thread redraws it into
+// a runtime image at every headset frame, turned to each eye's pose for that frame's display,
+// and declares that pose. Off, none of this runs and the ring is what it was.
+// The frame thread's own pass, configured beside the menu warp's; immortal, like g_sbs: no
+// destructor may run at X4's exit (tests/run-no-exit-destructors.sh).
+static x4vr::MenuWarp &g_rp_warp = x4vr::immortal<x4vr::MenuWarp>();
+static bool g_rp_warp_ok = false;
+static int g_rp_shown = -1;      // the slot on show
+static bool g_rp_pending = false; // this frame: a runtime image acquired, its picture's pair out
+static bool g_rp_fresh = false;   // ...and the picture is new this frame
+static struct {
+    std::atomic<uint64_t> frames{0};  // headset frames redrawn
+    std::atomic<uint64_t> fresh{0};   // ...with a picture new that frame
+    std::atomic<uint64_t> missed{0};  // frames that had a picture but no redraw (no layer sent)
+    std::atomic<uint64_t> deg_x1000{0}; // the turns, summed, in thousandths of a degree
+    std::atomic<uint32_t> max_x1000{0};
+} g_rpstat;
+
 // On the XR thread, each frame, before the frame is built: the newest finished
 // picture, copied into a runtime image on the runtime's queue and handed over.
+// Defined with the frame's declaration below.
+static XrVector3f declared_eye_position(const float q[4], uint32_t e, const XrView &view);
+
+// Self-reprojection's first half, where ring_hand_over runs otherwise: the picture to show this
+// frame -- the newest finished, or the one on show again -- and a runtime image for it. Its pair
+// goes out so the frame is built for it, exactly as for a handed-over picture; the redraw and
+// the release come in reproject_finish, once that declaration exists.
+static void reproject_select() {
+    g_rp_pending = g_rp_fresh = false;
+    if (!g_ring_ready.load(std::memory_order_acquire))
+        return;
+    PresentDecl d;
+    bool have = false;
+    {
+        std::lock_guard<std::mutex> l(g_ring_mu);
+        ring_advance_locked();
+        int newest = -1;
+        uint64_t best = g_rp_shown >= 0 ? g_ring.slot(g_rp_shown).serial : 0;
+        for (uint32_t i = 0; i < x4vr::CopyRing::kSlots; i++) {
+            const x4vr::CopyRing::Slot &s = g_ring.slot(i);
+            if (s.state == x4vr::CopyRing::State::Ready && s.serial > best) {
+                best = s.serial;
+                newest = (int)i;
+            }
+        }
+        if (newest >= 0) {
+            for (uint32_t i = 0; i < x4vr::CopyRing::kSlots; i++) {
+                x4vr::CopyRing::Slot &s = g_ring.slot(i);
+                if ((int)i != newest && s.state == x4vr::CopyRing::State::Ready) {
+                    s.state = x4vr::CopyRing::State::Free;
+                    ring_count(&RingStat::dropped);
+                }
+            }
+            if (g_rp_shown >= 0) {
+                x4vr::CopyRing::Slot &old = g_ring.slot(g_rp_shown);
+                old.state = g_ring.reading((uint32_t)g_rp_shown) ? x4vr::CopyRing::State::Retiring
+                                                                : x4vr::CopyRing::State::Free;
+            }
+            g_rp_shown = newest;
+            g_ring.slot(newest).state = x4vr::CopyRing::State::Shown;
+            g_rp_fresh = true;
+        }
+        if (g_rp_shown >= 0) {
+            d = g_ring_decl[g_rp_shown];
+            have = true;
+        }
+    }
+    if (!have)
+        return;
+    if (!g_ring_owed) {
+        if (!g_rt_sc_mu.try_lock())
+            return;
+        bool owed = false, ok = false;
+        {
+            const InCall in_acquire(g_spot_xr, "xrAcquireSwapchainImage and xrWaitSwapchainImage");
+            ok = x4vr::xr::swapchain_acquire_timeout(g_vrs.sc, &g_ring_idx, (XrDuration)1000000,
+                                                    &owed);
+        }
+        if (!owed) {
+            g_rt_sc_mu.unlock();
+            ring_count(&RingStat::no_image);
+            return;
+        }
+        g_ring_owed = true;
+        g_ring_waited = ok;
+    } else if (!g_ring_waited) {
+        const InCall in_wait(g_spot_xr, "xrWaitSwapchainImage");
+        g_ring_waited = x4vr::xr::swapchain_wait(g_vrs.sc, (XrDuration)1000000);
+    }
+    if (!g_ring_waited) {
+        ring_count(&RingStat::waits);
+        return; // kept, and its wait tried again next frame
+    }
+    {
+        std::lock_guard<std::mutex> pl(g_vrs.pair_mu);
+        g_vrs.pair[(g_vrs.released.load(std::memory_order_relaxed) + 1) & 1] = d;
+    }
+    g_rp_pending = true;
+}
+
+// Self-reprojection's second half: the picture on show redrawn into the runtime image, turned
+// from the orientation the frame was just built to declare for it (`pv`, as for any picture) to
+// each eye's for this frame's display (`views`), released, and those orientations declared. The
+// eye positions follow, as everywhere. False with nothing released: the frame sends no layer.
+static bool reproject_finish(XrCompositionLayerProjectionView *pv, const XrView *views) {
+    g_rp_pending = false;
+    const int i = g_rp_shown;
+    if (i < 0 || !g_rp_warp_ok)
+        return false;
+    const auto &o = pv[0].pose.orientation;
+    const float from[4] = {o.x, o.y, o.z, o.w};
+    float to[2][4];
+    for (uint32_t e = 0; e < 2; e++) {
+        const auto &v = views[e].pose.orientation;
+        to[e][0] = v.x, to[e][1] = v.y, to[e][2] = v.z, to[e][3] = v.w;
+    }
+    x4vr::MenuWarp::Params p;
+    x4vr::warp_matrix(from, to[0], p.m);
+    p.per_eye = true;
+    x4vr::warp_matrix(from, to[1], p.m1);
+    const OffAxisPair &oat = offaxis_target();
+    for (uint32_t e = 0; e < 2; e++) {
+        const XrFovf &f = oat.on ? oat.fov[e] : g_vr_fov;
+        p.src[e] = p.dst[e] = x4vr::warp_tan(f.angleLeft, f.angleRight, f.angleUp, f.angleDown);
+    }
+    const x4vr::MenuWarp::Image dst{g_vrs.sc.images[g_ring_idx], g_vrs.sc.format,
+                                    {g_vrs.sc.width, g_vrs.sc.height}, 2};
+    int r = g_ring.record_redraw((uint32_t)i, dst, g_rp_warp, p);
+    if (r < 0) {
+        // Three redraws still in flight: the GPU is behind. Wait a little, once.
+        g_ring.wait_all(2ull * 1000 * 1000);
+        r = g_ring.record_redraw((uint32_t)i, dst, g_rp_warp, p);
+    }
+    bool submitted = false;
+    if (r >= 0) {
+        VkCommandBuffer cb = g_ring.redraw_cb(r);
+        VkSubmitInfo si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &cb;
+        const VkQueue q = runtime_queue();
+        const x4vr::xr::QueueTurn turn;
+        VrQueueLock qlock; // the runtime's queue may be X4's (#36)
+        submitted = q != VK_NULL_HANDLE &&
+                    g_loading_fns.QueueSubmit(q, 1, &si, g_ring.redraw_done(r)) == VK_SUCCESS;
+        if (!submitted)
+            g_ring.redraw_dropped(r);
+    }
+    if (!submitted) {
+        g_rpstat.missed.fetch_add(1, std::memory_order_relaxed);
+        static bool said = false;
+        if (!said) {
+            said = true;
+            X4VR_LOG("reproject: a headset frame could not be redrawn (%s) — it goes without a "
+                     "layer, and the runtime image stays for the next",
+                     r < 0 ? "no redraw recorded" : "the submit failed");
+        }
+        return false; // the runtime image stays acquired and waited, for the next frame
+    }
+    g_ring.slot(i).sampling = true;
+    {
+        const InCall in_release(g_spot_xr, "xrReleaseSwapchainImage");
+        x4vr::xr::swapchain_release(g_vrs.sc, &g_vrs.released);
+    }
+    g_ring_owed = g_ring_waited = false;
+    g_rt_sc_mu.unlock();
+    for (uint32_t e = 0; e < 2; e++) {
+        pv[e].pose.orientation = {to[e][0], to[e][1], to[e][2], to[e][3]};
+        pv[e].pose.position = declared_eye_position(to[e], e, views[e]);
+    }
+    const float deg = x4vr::warp_angle_deg(from, to[0]);
+    const auto k = (uint32_t)(deg * 1000.f);
+    g_rpstat.frames.fetch_add(1, std::memory_order_relaxed);
+    if (g_rp_fresh) {
+        g_rpstat.fresh.fetch_add(1, std::memory_order_relaxed);
+        ring_count(&RingStat::handed);
+    }
+    g_rpstat.deg_x1000.fetch_add(k, std::memory_order_relaxed);
+    uint32_t m = g_rpstat.max_x1000.load(std::memory_order_relaxed);
+    while (k > m && !g_rpstat.max_x1000.compare_exchange_weak(m, k))
+        ;
+    return true;
+}
+
 static void ring_hand_over() {
     if (!g_ring_ready.load(std::memory_order_acquire))
         return;
@@ -17897,13 +18119,18 @@ void vr_thread() {
         XrCompositionLayerQuad quad_ui = {};
         // copyring: the newest picture that has finished, handed over now, so
         // this frame is built for it.
-        ring_hand_over();
+        // Self-reprojection chooses its picture below, once the loading panel is known, and
+        // redraws it once its declaration is built.
+        if (!g_reproject)
+            ring_hand_over();
         const XrCompositionLayerBaseHeader *layers[2] = {nullptr, nullptr};
         uint32_t layer_count = 0;
         g_turnfix = TurnFix{}; // armed below when this frame submits X4's image
         // The loading panel, instead of X4's image until X4 draws steadily.
         XrCompositionLayerQuad quad_load = {};
         const bool show_panel = have && should_render && loading_panel_frame(views);
+        if (g_reproject && !show_panel && have && should_render && g_vrs.sc_ready.load())
+            reproject_select();
         // The full-screen menu warp: whether the image the runtime will take
         // was turned, and to what. Read once, like the camera below, so both
         // eyes declare the same orientation.
@@ -17932,7 +18159,7 @@ void vr_thread() {
             layers[0] = (const XrCompositionLayerBaseHeader *)&quad_load;
             layer_count = 1;
         } else if (have && should_render && g_vrs.sc_ready.load() &&
-                   g_vrs.released.load() > 0) {
+                   (g_vrs.released.load() > 0 || g_rp_pending)) {
             // #75: X4's camera, read ONCE for this frame on this thread.
             //
             // Hoisted above the eye loop rather than cached inside it, because
@@ -17988,7 +18215,9 @@ void vr_thread() {
             // two were.
             declpair_say();
             PresentDecl pd;
-            const uint64_t pair_rel = g_vrs.released.load(std::memory_order_acquire);
+            // Self-reprojection: the picture's pair went out ahead of its release.
+            const uint64_t pair_rel =
+                g_vrs.released.load(std::memory_order_acquire) + (g_rp_pending ? 1 : 0);
             {
                 std::lock_guard<std::mutex> pl(g_vrs.pair_mu);
                 pd = g_vrs.pair[pair_rel & 1];
@@ -18427,6 +18656,10 @@ void vr_thread() {
             g_turnfix.armed = true;
             g_turnfix.built_rel = pair_rel;
             g_turnfix.pv = pv;
+            if (g_rp_pending && !reproject_finish(pv, views)) {
+                layer_count = 0;
+                g_turnfix.armed = false;
+            }
             g_turnfix.views[0] = views[0];
             g_turnfix.views[1] = views[1];
 
@@ -19370,6 +19603,17 @@ void vr_report(const char *when) {
         snprintf(head, sizeof head, "copyring (%s)", when);
         ring_stat_line(head, g_ringstat, mono_now() - g_ring_t0);
     }
+    if (g_reproject) {
+        const uint64_t n = g_rpstat.frames.load(), fresh = g_rpstat.fresh.load();
+        X4VR_LOG("reproject (%s): %llu headset frame(s) redrawn turned to the head, %llu with a "
+                 "new picture and %llu with the same one again; turned %.2f deg on average, %.2f "
+                 "at most; %llu frame(s) without a redraw",
+                 when, (unsigned long long)n, (unsigned long long)fresh,
+                 (unsigned long long)(n - fresh),
+                 n ? (double)g_rpstat.deg_x1000.load() / 1000.0 / (double)n : 0.0,
+                 (double)g_rpstat.max_x1000.load() / 1000.0,
+                 (unsigned long long)g_rpstat.missed.load());
+    }
     if (g_vrs.pair_res_frames)
         X4VR_LOG("declpair residual (%s): %llu headset frame(s) compared, %llu (%.1f%%) where "
                  "the newest residual was not the submitted image's, mean %.3f deg, max %.2f deg",
@@ -19450,9 +19694,17 @@ void vr_shutdown() {
         // their fences have signalled.
         if (g_ring_ready.exchange(false)) {
             g_ring.wait_all(100ull * 1000 * 1000);
-            for (uint32_t i = 0; i < x4vr::CopyRing::kSlots; i++)
+            for (uint32_t i = 0; i < x4vr::CopyRing::kSlots; i++) {
                 g_sbs.forget_target(g_ring.slot(i).image);
+                g_rp_warp.forget(g_ring.slot(i).image);
+            }
             g_ring.destroy();
+        }
+        if (g_rp_warp_ok) {
+            for (VkImage im : g_vrs.sc.images)
+                g_rp_warp.forget(im);
+            g_rp_warp.shutdown();
+            g_rp_warp_ok = false;
         }
         x4vr::xr::swapchain_destroy(g_vrs.sc);
         g_vrs.sc_ready.store(false);
@@ -20202,6 +20454,8 @@ VKAPI_ATTR VkResult VKAPI_CALL x4vr_CreateDevice(
 #undef RESOLVE
                 if (wf.complete()) {
                     g_sbs.configure_warp(wf);
+                    g_rp_warp.configure(*out, wf); // self-reprojection's, on the frame thread
+                    g_rp_warp_ok = true;
                     X4VR_LOG("menu warp: armed — a full-screen menu is "
                              "redrawn for where the head points and declared "
                              "there, so a streamer's sharp middle follows the "

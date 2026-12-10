@@ -174,6 +174,10 @@ public:
     struct Params {
         float m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         WarpTan src[2], dst[2];
+        // Self-reprojection (common/x4vr_reproject.hpp): eye 1 turned by m1, to its own
+        // orientation, where a runtime's two eyes aren't parallel. Off, both take m.
+        bool per_eye = false;
+        float m1[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     };
 
     void configure(VkDevice device, const CursorFns &fns) {
@@ -215,8 +219,8 @@ public:
             fns_.CmdSetViewport(cb, 0, 1, &vp);
             const VkRect2D sc{{0, 0}, dst.extent};
             fns_.CmdSetScissor(cb, 0, 1, &sc);
-            const WarpPush pc = warp_push(p.m, p.dst[l], p.src[l], dst.extent,
-                                          src.extent, l, flags);
+            const WarpPush pc = warp_push(l == 1 && p.per_eye ? p.m1 : p.m, p.dst[l],
+                                          p.src[l], dst.extent, src.extent, l, flags);
             fns_.CmdPushConstants(cb, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                   sizeof pc, &pc);
             fns_.CmdDraw(cb, 3, 1, 0, 0);

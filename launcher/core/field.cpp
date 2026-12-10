@@ -88,11 +88,11 @@ double widest_deg(const HeadsetField &h) {
     return w;
 }
 
-double fitted_fov(const HeadsetField &h) {
+double fitted_fov(const HeadsetField &h, double margin_deg) {
     // X4's half-field reaches 0.1 degree past the headset's widest angle, so its field stays
     // inside X4's despite rounding: through SteamVR the mod declares the headset's own field,
     // and only where X4's covers it (issue #3).
-    const double half = widest_deg(h) + kFitMarginDeg;
+    const double half = widest_deg(h) + margin_deg;
     const double fov = std::ceil(2.0 * half / kFovDegrees * 1e4) / 1e4;
     if (fov > kDefaultFov - 2.0 * kFitLeastDeg / kFovDegrees)
         return kDefaultFov;
@@ -106,13 +106,14 @@ bool any_narrower(const std::vector<HeadsetField> &past) {
     return false;
 }
 
-FovChoice choose_fov(const std::vector<HeadsetField> &past, const std::string &system) {
+FovChoice choose_fov(const std::vector<HeadsetField> &past, const std::string &system,
+                     double margin_deg) {
     FovChoice c;
     if (system.empty())
         return c;
     for (const HeadsetField &h : past)
         if (h.system == system) {
-            c.fov = fitted_fov(h);
+            c.fov = fitted_fov(h, margin_deg);
             c.widest = widest_deg(h);
             c.system = system;
             return c;

@@ -670,6 +670,132 @@ int main() {
         }
     }
 
+    // ---- self-reprojection: the slot on show, redrawn into the runtime's image -------
+    // (common/x4vr_reproject.hpp, issue #3.) At every headset frame the newest picture -- or the
+    // same one again -- is redrawn turned to the head; the slot stays readable for the repeats,
+    // and goes back to the composite when a newer one is shown.
+    {
+        RingFns rf;
+#define RESOLVE(name) rf.name = (PFN_vk##name)vkGetDeviceProcAddr(g_dev, "vk" #name);
+        X4VR_RING_FNS(RESOLVE)
+#undef RESOLVE
+        const bool second = rt_queue != VK_NULL_HANDLE && rt_family == c.family;
+        const VkQueue hq = second ? rt_queue : c.queue;
+        std::string why;
+        // Without the option the ring is what it was: nothing to read, nothing to redraw.
+        CopyRing plain;
+        plain.configure(g_dev, rf, g_mp);
+        const bool plain_built = plain.build(VK_FORMAT_B8G8R8A8_SRGB, {kW, kH}, 2, c.family, &why);
+        MenuWarp rp;
+        rp.configure(g_dev, wf);
+        MenuWarp::Params same;
+        warp_matrix(id, id, same.m);
+        same.src[0] = same.src[1] = same.dst[0] = same.dst[1] = field;
+        const MenuWarp::Image dst{xr, VK_FORMAT_B8G8R8A8_SRGB, {kW, kH}, 2};
+        ok("reproject: a ring built without it has no sampled images and redraws nothing",
+           plain_built && !plain.sampled() && plain.record_redraw(0, dst, rp, same) < 0);
+        plain.wait_all(1000ull * 1000 * 1000);
+        plain.destroy();
+
+        CopyRing ring;
+        ring.configure(g_dev, rf, g_mp);
+        const bool built = ring.build(VK_FORMAT_B8G8R8A8_SRGB, {kW, kH}, 2, c.family, &why, true);
+        ok("reproject: the ring built with sampled images", built && ring.sampled());
+        if (built) {
+            auto write = [&](uint32_t i) {
+                ring.reset(ring.slot(i).written);
+                ring.slot(i).sampling = false; // claimed for a new picture
+                x4_frame(c, eye, pic, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                sbs.request_vr_blit(ring.slot(i).image, {kW, kH}, 2, VK_FORMAT_B8G8R8A8_SRGB,
+                                    nullptr, ring.slot(i).written);
+                const VkSemaphore done =
+                    sbs.composite(c.queue, c.family, sc, 0, nullptr, 0, nullptr);
+                if (done != VK_NULL_HANDLE) {
+                    const VkPipelineStageFlags st = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+                    VkSubmitInfo si{};
+                    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                    si.waitSemaphoreCount = 1;
+                    si.pWaitSemaphores = &done;
+                    si.pWaitDstStageMask = &st;
+                    vkQueueSubmit(c.queue, 1, &si, VK_NULL_HANDLE);
+                }
+                const bool sent = sbs.take_vr_done();
+                vkQueueWaitIdle(c.queue);
+                return sent && ring.done(ring.slot(i).written);
+            };
+            auto redraw = [&](uint32_t i, const MenuWarp::Params &p) {
+                const int r = ring.record_redraw(i, dst, rp, p);
+                if (r < 0)
+                    return false;
+                VkCommandBuffer cb = ring.redraw_cb(r);
+                VkSubmitInfo si{};
+                si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                si.commandBufferCount = 1;
+                si.pCommandBuffers = &cb;
+                if (vkQueueSubmit(hq, 1, &si, ring.redraw_done(r)) != VK_SUCCESS) {
+                    ring.redraw_dropped(r);
+                    return false;
+                }
+                ring.slot(i).sampling = true;
+                vkQueueWaitIdle(hq);
+                return ring.done(ring.redraw_done(r)) && !ring.reading(i);
+            };
+            auto worst = [&](const std::vector<uint8_t> &a, size_t from, size_t to) {
+                int w = 0;
+                for (size_t k = from; k < to; k++)
+                    w = std::max(w, std::abs((int)a[k] - (int)pic[k]));
+                return w;
+            };
+            const size_t half = (size_t)kW * kH * 4;
+            ok("reproject: slot 0 written by the composite", write(0));
+            ok("reproject: redrawn unturned into the runtime's image", redraw(0, same));
+            got = runtime_reads(c, xr);
+            ok("reproject: which is the picture, within 1", worst(got, 0, 2 * half) <= 1);
+            ok("reproject: the same slot again, from the layout the first redraw left",
+               redraw(0, same) && worst(runtime_reads(c, xr), 0, 2 * half) <= 1);
+            MenuWarp::Params turned = same;
+            warp_matrix(id, shown, turned.m);
+            ok("reproject: redrawn turned", redraw(0, turned));
+            got = runtime_reads(c, xr);
+            const int moved = worst(got, 0, 2 * half);
+            printf("     reproject, turned: worst byte %d against the picture\n", moved);
+            ok("reproject: a turn moves the picture", moved > 16);
+            MenuWarp::Params eyes = same;
+            warp_matrix(id, shown, eyes.m);
+            eyes.per_eye = true;
+            warp_matrix(id, id, eyes.m1);
+            ok("reproject: each eye its own turn", redraw(0, eyes));
+            got = runtime_reads(c, xr);
+            ok("reproject: eye 0 turned, eye 1 the picture within 1",
+               worst(got, 0, half) > 16 && worst(got, half, 2 * half) <= 1);
+            ok("reproject: a newer picture in slot 1, redrawn", write(1) && redraw(1, same));
+            ok("reproject: slot 0, read by the redraws, written again by the composite",
+               write(0));
+            ok("reproject: and redrawn right", redraw(0, same) &&
+                                                   worst(runtime_reads(c, xr), 0, 2 * half) <= 1);
+            if (validated) {
+                // The control: told the slot is already readable when the composite has just
+                // written it, the redraw reads it in the wrong layout, and the layer says so.
+                const int before = g_validation_errors;
+                write(2);
+                ring.slot(2).sampling = true;
+                redraw(2, same);
+                ok("reproject: control, a slot taken as readable when it isn't is a validation "
+                   "error",
+                   g_validation_errors > before);
+                g_validation_errors = before;
+            }
+            ring.wait_all(1000ull * 1000 * 1000);
+            for (uint32_t i = 0; i < CopyRing::kSlots; i++) {
+                sbs.forget_target(ring.slot(i).image);
+                rp.forget(ring.slot(i).image);
+            }
+            rp.forget(xr);
+            ring.destroy();
+        }
+        rp.shutdown();
+    }
+
     sbs.forget_target(xr);
     sbs.shutdown();
     vkDestroyImage(g_dev, xr, nullptr);

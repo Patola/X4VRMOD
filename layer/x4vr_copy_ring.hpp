@@ -59,7 +59,10 @@ public:
     // Ready: X4's picture is in it, whole. Reserved: the XR thread chose it and
     // is getting a runtime image. Copying: its copy into that image is
     // submitted, `handed` not yet signalled.
-    enum class State : uint8_t { Free, Claimed, Writing, Ready, Reserved, Copying };
+    // Shown and Retiring only with self-reprojection (common/x4vr_reproject.hpp): the picture
+    // on show, redrawn into a runtime image at every headset frame until a newer one is shown,
+    // and one replaced but still read by a redraw in flight.
+    enum class State : uint8_t { Free, Claimed, Writing, Ready, Reserved, Copying, Shown, Retiring };
 
     struct Slot {
         VkImage image = VK_NULL_HANDLE;
@@ -70,7 +73,11 @@ public:
         State state = State::Free;
         uint64_t serial = 0; // the order it was written in
         double t_written = 0.0;
+        // Self-reprojection: a redraw left it in SHADER_READ_ONLY_OPTIMAL. The composite writes a
+        // slot from UNDEFINED, so whoever claims it for a new picture clears this.
+        bool sampling = false;
     };
+    static constexpr uint32_t kRedraws = 3; // self-reprojection's command buffers in flight
 
     void configure(VkDevice device, const RingFns &fns,
                    const VkPhysicalDeviceMemoryProperties &mem) {
@@ -88,8 +95,10 @@ public:
 
     // The images, as the runtime's: `format`, `extent`, `layers` layers. The
     // command buffers are for `family`, the runtime's queue's.
+    // `sampled`: the images can be read by a shader, and the redraws' command buffers exist --
+    // self-reprojection only; without it the ring is exactly what it was.
     bool build(VkFormat format, VkExtent2D extent, uint32_t layers, uint32_t family,
-               std::string *why) {
+               std::string *why, bool sampled = false) {
         if (built_)
             return true;
         if (!configured()) {
@@ -133,7 +142,8 @@ public:
             // Written by the composite's copy or the menu warp's pass, read by
             // the copy into the runtime's image.
             ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                       (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
             ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             if (fns_.CreateImage(device_, &ci, nullptr, &s.image) != VK_SUCCESS) {
@@ -173,8 +183,110 @@ public:
                 return false;
             }
         }
+        if (sampled) {
+            VkCommandBufferAllocateInfo rai{};
+            rai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            rai.commandPool = pool_;
+            rai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            rai.commandBufferCount = kRedraws;
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            if (fns_.AllocateCommandBuffers(device_, &rai, redraw_cb_) != VK_SUCCESS) {
+                *why = "vkAllocateCommandBuffers failed (redraws)";
+                destroy();
+                return false;
+            }
+            for (uint32_t r = 0; r < kRedraws; r++)
+                if (fns_.CreateFence(device_, &fi, nullptr, &redraw_done_[r]) != VK_SUCCESS) {
+                    *why = "vkCreateFence failed (redraws)";
+                    destroy();
+                    return false;
+                }
+        }
+        sampled_ = sampled;
         built_ = true;
         return true;
+    }
+    bool sampled() const { return sampled_; }
+
+    // Self-reprojection: slot `i` redrawn by `pass` into runtime image `dst` (every layer,
+    // contents discarded, left in COLOR_ATTACHMENT_OPTIMAL). Records into a redraw command
+    // buffer whose last use has finished and returns its index, or -1 with nothing pending:
+    // submit redraw_cb(r) with redraw_done(r) and then mark the slot `sampling`, or, if the
+    // submit failed, call redraw_dropped(r).
+    template <class Pass, class Image, class Params>
+    int record_redraw(uint32_t i, const Image &dst, Pass &pass, const Params &p) {
+        if (!sampled_)
+            return -1;
+        int r = -1;
+        for (uint32_t k = 0; k < kRedraws; k++)
+            if (redraw_done_[k] && done(redraw_done_[k])) {
+                r = (int)k;
+                break;
+            }
+        if (r < 0)
+            return -1;
+        Slot &s = slots_[i];
+        VkCommandBuffer cb = redraw_cb_[r];
+        if (fns_.ResetCommandBuffer(cb, 0) != VK_SUCCESS)
+            return -1;
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (fns_.BeginCommandBuffer(cb, &bi) != VK_SUCCESS)
+            return -1;
+        if (!s.sampling) {
+            // The composite (or the menu warp) left it here; it is read from now on.
+            VkImageMemoryBarrier b{};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers_};
+            b.image = s.image;
+            b.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            fns_.CmdPipelineBarrier(cb,
+                                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+                                    nullptr, 1, &b);
+        }
+        Image src;
+        src.image = s.image;
+        src.format = format_;
+        src.extent = extent_;
+        src.layers = layers_;
+        const bool ok = pass.record(cb, src, dst, p);
+        if (fns_.EndCommandBuffer(cb) != VK_SUCCESS || !ok)
+            return -1;
+        if (!reset(redraw_done_[r]))
+            return -1;
+        redraw_slot_[r] = (int)i;
+        return r;
+    }
+    VkCommandBuffer redraw_cb(int r) const { return redraw_cb_[r]; }
+    VkFence redraw_done(int r) const { return redraw_done_[r]; }
+    // A redraw that reads slot `i` hasn't finished: it can't go back to X4 yet.
+    bool reading(uint32_t i) const {
+        for (uint32_t k = 0; k < kRedraws; k++)
+            if (redraw_slot_[k] == (int)i && redraw_done_[k] && !done(redraw_done_[k]))
+                return true;
+        return false;
+    }
+    // A redraw recorded but never submitted: its fence was reset, so it would never signal.
+    // A new, signalled fence in its place.
+    void redraw_dropped(int r) {
+        redraw_slot_[r] = -1;
+        if (redraw_done_[r])
+            fns_.DestroyFence(device_, redraw_done_[r], nullptr);
+        VkFenceCreateInfo fi{};
+        fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+        if (fns_.CreateFence(device_, &fi, nullptr, &redraw_done_[r]) != VK_SUCCESS)
+            redraw_done_[r] = VK_NULL_HANDLE;
     }
 
     // Once nothing of theirs can be running (the caller waits for the fences).
@@ -192,6 +304,14 @@ public:
                 fns_.FreeMemory(device_, s.memory, nullptr);
             s = Slot{};
         }
+        for (uint32_t r = 0; r < kRedraws; r++) {
+            if (redraw_done_[r])
+                fns_.DestroyFence(device_, redraw_done_[r], nullptr);
+            redraw_done_[r] = VK_NULL_HANDLE;
+            redraw_cb_[r] = VK_NULL_HANDLE;
+            redraw_slot_[r] = -1;
+        }
+        sampled_ = false;
         if (pool_)
             fns_.DestroyCommandPool(device_, pool_, nullptr); // frees the buffers
         pool_ = VK_NULL_HANDLE;
@@ -208,6 +328,9 @@ public:
             for (VkFence f : {s.written, s.handed})
                 if (f)
                     fns_.WaitForFences(device_, 1, &f, VK_TRUE, ns);
+        for (VkFence f : redraw_done_)
+            if (f)
+                fns_.WaitForFences(device_, 1, &f, VK_TRUE, ns);
     }
 
     // Slot i's picture into `dst`, a runtime image of the same shape, left in
@@ -275,6 +398,10 @@ private:
     uint32_t layers_ = 0;
     VkDeviceSize bytes_ = 0;
     bool built_ = false;
+    bool sampled_ = false;
+    VkCommandBuffer redraw_cb_[kRedraws] = {};
+    VkFence redraw_done_[kRedraws] = {};
+    int redraw_slot_[kRedraws] = {-1, -1, -1};
 };
 
 } // namespace x4vr
