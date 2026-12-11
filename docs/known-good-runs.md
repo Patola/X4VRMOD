@@ -1653,3 +1653,25 @@ nothing held".
 ```
 X4VR_TAKE=513 X4VR_LOG=/tmp/x4vr-take513.log X4VR_H=2816 X4VR_UPSCALE=none X4VR_TEST_DECLARE_NUDGE=5 build/launcher/x4vrmod run
 ```
+
+**Takes 514 (desktop: Steam Frame through SteamVR), 515 (Quest 3 through Steam Link) and 517 (Steam
+Frame through SteamVR), 2816, no upscaler (2026-12-11):** issue #3's self-reprojection. 514 and 515
+ran 63b2b05's code with `X4VR_SELF_REPROJECT` unset and were left alone, as every headset whose
+runtime turns the picture itself must be: "reproject: off — SteamVR streaming to the headset (cv)"
+and "(oculus)", X4's field 110 degrees as before (`X4VR_FOV=1.4917`), the copy ring unused as before
+(AMD's shared queue). SteamVR dropped 6 of 12145 frames in 514 and 13 of 11274 in 515. Both PASS;
+Patola: OK. 516, forced on with 63b2b05, showed the loading panel all session: the panel's gate
+counted releases into the runtime's images, and self-reprojection releases only once the panel is
+down. Fixed in 794c5e4, with `tests/run-xr-present.sh`, which 63b2b05's layer fails the same way.
+517, forced on with 794c5e4: the panel came down after 10.4 s, 13966 headset frames redrawn, none
+missed, and SteamVR dropped 0 of 14900. SteamVR's application time was 1.04 ms CPU and 1.80 ms GPU,
+against 514's 0.59 and 1.17. In flight X4 rendered 88-107 fps (514: 101-113), but only 54-84% of
+headset frames got a new picture (514: every one). Pictures finished in pairs in the ring, and the
+older one was superseded. Patola: the flight went fine, with a few very brief stutters on quick
+head turns, nothing that harms play. PASS.
+
+```
+X4VR_TAKE=514 X4VR_LOG=/tmp/x4vr-take514.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+X4VR_TAKE=515 X4VR_LOG=/tmp/x4vr-take515.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+X4VR_SELF_REPROJECT=on X4VR_TAKE=517 X4VR_LOG=/tmp/x4vr-take517.log X4VR_H=2816 X4VR_UPSCALE=none build/launcher/x4vrmod run
+```
