@@ -24,6 +24,9 @@ target_link_libraries(x4vr_test_gpu_timer PRIVATE Vulkan::Vulkan)
 # X4 calling exit() with the VR session running (take 497L): tests/run-xr-exit.sh.
 add_executable(x4vr_test_xr_exit xr_exit.cpp)
 target_link_libraries(x4vr_test_xr_exit PRIVATE Vulkan::Vulkan)
+# X4 presenting into a session, through the loading panel (take 516): tests/run-xr-present.sh.
+add_executable(x4vr_test_xr_present xr_present.cpp)
+target_link_libraries(x4vr_test_xr_present PRIVATE Vulkan::Vulkan)
 
 # The shader patches, exercised without a GPU. Needs no Vulkan library at all --
 # it only ever rewrites words in a buffer, which is the point.

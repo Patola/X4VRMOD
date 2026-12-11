@@ -36,7 +36,7 @@ for t in "$BUILD"/tests/x4vr_test_*; do
             x4vr_test_exit_teardown | x4vr_test_multiview_* | \
             x4vr_test_readback_speed | x4vr_test_spirv_patch | x4vr_test_wgate_patch | \
             x4vr_test_xr_probe | x4vr_test_xr_bundled | x4vr_test_march_smoke | \
-            x4vr_test_gpu_timer | x4vr_test_xr_exit) continue ;;
+            x4vr_test_gpu_timer | x4vr_test_xr_exit | x4vr_test_xr_present) continue ;;
     esac
     run "${t##*/}" timeout 120 "$t"
 done
@@ -58,6 +58,9 @@ for s in census-scorer config-fork content-fork deploy-extensions \
 done
 # On the machine's own GPU, against Monado's null compositor: skips without monado-service.
 run xr-exit timeout 300 bash tests/run-xr-exit.sh
+# X4 presenting into a session through the loading panel, self-reprojection unset and forced on
+# (take 516: forced on, the panel stood all session).
+run xr-present timeout 300 bash tests/run-xr-present.sh
 # Issue #7: the runtime's Vulkan lists through `x4vrmod run`, and the layer's choice (an old
 # loader's part with X4VR_OLD_VULKAN_LOADER, SteamVR's with X4VR_TEST_STEAMVR).
 run xr-asked-lists timeout 600 bash tests/run-xr-asked-lists.sh

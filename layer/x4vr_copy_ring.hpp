@@ -143,7 +143,7 @@ public:
             // the copy into the runtime's image.
             ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                       (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
+                       (sampled ? (VkImageUsageFlags)VK_IMAGE_USAGE_SAMPLED_BIT : 0u);
             ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             if (fns_.CreateImage(device_, &ci, nullptr, &s.image) != VK_SUCCESS) {

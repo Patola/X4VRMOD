@@ -16395,8 +16395,10 @@ static void forward_latch_apply(XrTime t) {
              (unsigned long long)g_fwd.latches, g_fwd.why, kDeg * yaw, kDeg * head_yaw);
 }
 
+static uint64_t loading_gate_count(); // with the copy ring's counts, below
+
 static bool loading_panel_frame(const XrView *views) {
-    g_vrs.load_gate.observe(mono_now(), g_vrs.released.load(std::memory_order_relaxed));
+    g_vrs.load_gate.observe(mono_now(), loading_gate_count());
     if (g_vrs.load_gone)
         return false;
     if (g_vrs.load_gate.steady()) {
@@ -16591,6 +16593,14 @@ struct RingStat {
     }
 };
 static RingStat g_ringstat;  // the session's
+
+// The loading gate's count of X4's pictures for the headset: those released into the runtime's
+// images, or with self-reprojection those copied into the mod's own -- it releases only once
+// the panel is down, so counting its releases kept the panel up all session (take 516).
+static uint64_t loading_gate_count() {
+    return g_reproject ? g_ringstat.copies.load(std::memory_order_relaxed)
+                       : g_vrs.released.load(std::memory_order_relaxed);
+}
 static double g_ring_t0 = 0.0;     // when the run first asked
 static bool g_ring_asked = false;  // the run asked for it at all
 static bool g_ring_frame = false;  // this X4 frame goes through the ring (present thread)
@@ -16789,6 +16799,9 @@ static bool g_rp_warp_ok = false;
 static int g_rp_shown = -1;      // the slot on show
 static bool g_rp_pending = false; // this frame: a runtime image acquired, its picture's pair out
 static bool g_rp_fresh = false;   // ...and the picture is new this frame
+static bool g_rp_warp_live = false; // the picture's menu warp, as ring_hand_over publishes it
+static float g_rp_warp_q[4] = {0.f, 0.f, 0.f, 1.f};
+static double g_rp_written = 0.0; // when a new picture was written, for the hand-over's delay
 static struct {
     std::atomic<uint64_t> frames{0};  // headset frames redrawn
     std::atomic<uint64_t> fresh{0};   // ...with a picture new that frame
@@ -16840,6 +16853,7 @@ static void reproject_select() {
             g_rp_shown = newest;
             g_ring.slot(newest).state = x4vr::CopyRing::State::Shown;
             g_rp_fresh = true;
+            g_rp_written = g_ring.slot(newest).t_written;
         }
         if (g_rp_shown >= 0) {
             d = g_ring_decl[g_rp_shown];
@@ -16876,6 +16890,8 @@ static void reproject_select() {
         std::lock_guard<std::mutex> pl(g_vrs.pair_mu);
         g_vrs.pair[(g_vrs.released.load(std::memory_order_relaxed) + 1) & 1] = d;
     }
+    g_rp_warp_live = d.warp_live;
+    std::memcpy(g_rp_warp_q, d.warp_q, sizeof g_rp_warp_q);
     g_rp_pending = true;
 }
 
@@ -16883,7 +16899,10 @@ static void reproject_select() {
 // from the orientation the frame was just built to declare for it (`pv`, as for any picture) to
 // each eye's for this frame's display (`views`), released, and those orientations declared. The
 // eye positions follow, as everywhere. False with nothing released: the frame sends no layer.
-static bool reproject_finish(XrCompositionLayerProjectionView *pv, const XrView *views) {
+// `warp_seq` gets the menu warp's release count after this release: the frame's own, so its
+// race count (a release between reading the warp and xrEndFrame) sees none.
+static bool reproject_finish(XrCompositionLayerProjectionView *pv, const XrView *views,
+                             uint64_t *warp_seq) {
     g_rp_pending = false;
     const int i = g_rp_shown;
     if (i < 0 || !g_rp_warp_ok)
@@ -16943,6 +16962,18 @@ static bool reproject_finish(XrCompositionLayerProjectionView *pv, const XrView 
         const InCall in_release(g_spot_xr, "xrReleaseSwapchainImage");
         x4vr::xr::swapchain_release(g_vrs.sc, &g_vrs.released);
     }
+    {
+        // The menu warp's state, as ring_hand_over publishes it; a picture counted once.
+        std::lock_guard<std::mutex> wl(g_vrs.warp_mu);
+        g_vrs.warp_live = g_rp_warp_live;
+        if (g_rp_warp_live) {
+            std::memcpy(g_vrs.warp_live_q, g_rp_warp_q, sizeof g_vrs.warp_live_q);
+            if (g_rp_fresh)
+                g_vrs.warp_done.fetch_add(1, std::memory_order_relaxed);
+        }
+        g_vrs.warp_live_seq = g_vrs.released.load(std::memory_order_relaxed);
+        *warp_seq = g_vrs.warp_live_seq;
+    }
     g_ring_owed = g_ring_waited = false;
     g_rt_sc_mu.unlock();
     for (uint32_t e = 0; e < 2; e++) {
@@ -16954,7 +16985,12 @@ static bool reproject_finish(XrCompositionLayerProjectionView *pv, const XrView 
     g_rpstat.frames.fetch_add(1, std::memory_order_relaxed);
     if (g_rp_fresh) {
         g_rpstat.fresh.fetch_add(1, std::memory_order_relaxed);
+        const auto us = (uint64_t)((mono_now() - g_rp_written) * 1.0e6);
         ring_count(&RingStat::handed);
+        ring_count(&RingStat::hold_us, us);
+        uint64_t hm = g_ringstat.hold_max_us.load(std::memory_order_relaxed);
+        while (us > hm && !g_ringstat.hold_max_us.compare_exchange_weak(hm, us))
+            ;
     }
     g_rpstat.deg_x1000.fetch_add(k, std::memory_order_relaxed);
     uint32_t m = g_rpstat.max_x1000.load(std::memory_order_relaxed);
@@ -18656,7 +18692,7 @@ void vr_thread() {
             g_turnfix.armed = true;
             g_turnfix.built_rel = pair_rel;
             g_turnfix.pv = pv;
-            if (g_rp_pending && !reproject_finish(pv, views)) {
+            if (g_rp_pending && !reproject_finish(pv, views, &warp_seq)) {
                 layer_count = 0;
                 g_turnfix.armed = false;
             }
