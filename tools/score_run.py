@@ -10244,10 +10244,9 @@ def main(path):
     if gw_loop:
         fails.append(f"gamescope's desktop window (issue #6): {gw_loop}")
     # Issue #3: the mod turning each picture to the head itself (common/x4vr_reproject.hpp).
-    # On only where SteamVR drives the headset itself; every other setup keeps today's frames,
-    # and a take on one that has it on, unless X4VR_SELF_REPROJECT=on asked, FAILs: the two
-    # facts checked here are the ones Patola's own setups are (another runtime, or SteamVR
-    # streaming), so the rule's unit test (tests/self_reproject.cpp) has a guard in every take.
+    # On only for SteamVR's Windows Mixed Reality driver (the G2's); every other setup keeps
+    # today's frames, and a take on one that has it on, unless X4VR_SELF_REPROJECT=on asked,
+    # FAILs, so the rule's unit test (tests/self_reproject.cpp) has a guard in every take.
     rp_at = next((k for k, ln in enumerate(lines)
                   if " reproject: ON" in ln or " reproject: off" in ln), None)
     rp = lines[rp_at].split(" reproject: ", 1)[1] if rp_at is not None else None
@@ -10266,8 +10265,8 @@ def main(path):
                 break
         rt_name = rtn.group(1) if rtn else ""
         drv = sysn.group(1).split(" : ", 1)[1] if sysn and " : " in sysn.group(1) else ""
-        left_alone = (not rt_name.startswith("SteamVR") or drv in ("cv", "oculus", "alvr")
-                      or drv.startswith("cv "))
+        left_alone = not (rt_name.startswith("SteamVR")
+                          and drv.startswith("Windows Mixed Reality"))
         if rp.startswith("ON") and not forced and left_alone:
             fails.append(f"self-reprojection switched itself on for {rt_name or '?'}"
                          f"{' : ' + drv if drv else ''}, a setup that turns the picture by "

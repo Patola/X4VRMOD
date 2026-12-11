@@ -63,7 +63,7 @@ Scenarios and negative controls the tests set; production never does.
 | `X4VR_MV_POOL_MIB`, `X4VR_MV_POOL_LEARN_MIB` | the doubled images' pool (`0` = every candidate) |
 | `X4VR_MIRROR_OFFSET` | where the bindless mirror's twins start |
 | `X4VR_TEST_CINEMATIC` | F6 without an injector |
-| `X4VR_SELF_REPROJECT` | `on` or `off` force the mod's own reprojection, each picture turned to the head at every headset frame (issue #3, `common/x4vr_reproject.hpp`); unset, it is on only where SteamVR drives the headset itself (a G2, an Index), whose compositor doesn't turn the picture by its declared pose |
+| `X4VR_SELF_REPROJECT` | `on` or `off` force the mod's own reprojection, each picture turned to the head at every headset frame (issue #3, `common/x4vr_reproject.hpp`); unset, it is on only for SteamVR's Windows Mixed Reality driver (a Reverb G2), whose compositor doesn't turn the picture by its declared pose; every other headset and runtime is left as it was |
 | `X4VR_TEST_DECLARE_NUDGE` | the declared yaw turned by that many degrees in every other 10 s phase: does the runtime use the pose declared with each picture? (issue #3, `layer/x4vr_declare_nudge.hpp`) |
 | `X4VR_TEST_SHOW_DELAY_MS` | gamescope's `SDL_ShowWindow` held back, issue #6's race made on demand (`tests/run-gamescope-show-race.sh`) |
 | `X4VR_EYE` | phase 4a's one-eye shear, for `tools/measure_parallax.py` |

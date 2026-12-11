@@ -33,16 +33,19 @@ int main() {
         {"Monado(XRT) by Collabora et al 'v25.1.0'", "Monado: HP Reverb Virtual Reality Headset G2",
          "a Reverb G2 through Monado"},
         {"SteamVR/OpenXR", "SteamVR/OpenXR", "SteamVR naming no driver"},
+        // SteamVR's other direct drivers: not shown to have the G2's quirk (2026-12-11).
+        {"SteamVR/OpenXR", "SteamVR/OpenXR : lighthouse", "an Index or a Vive (lighthouse)"},
+        {"SteamVR/OpenXR", "SteamVR/OpenXR : null", "SteamVR's null driver"},
         {nullptr, nullptr, "no runtime"},
     };
     for (const Off &o : off)
         check(!decide(a, o.rt, o.sys).on, std::string("auto, left alone: ") + o.who + " — " +
                                               decide(a, o.rt, o.sys).why);
-    // Turned by the mod: SteamVR driving the headset itself.
+    // Turned by the mod: SteamVR's Windows Mixed Reality driver only, as ShotBotv13's G2 names it.
     check(decide(a, "SteamVR/OpenXR", "SteamVR/OpenXR : Windows Mixed Reality (holographic)").on,
           "auto, turned by the mod: a Reverb G2 through SteamVR's WMR driver");
-    check(decide(a, "SteamVR/OpenXR", "SteamVR/OpenXR : lighthouse").on,
-          "auto, turned by the mod: an Index or a Vive (lighthouse)");
+    check(decide(a, "SteamVR/OpenXR", "SteamVR/OpenXR : Windows Mixed Reality").on,
+          "auto, turned by the mod: the WMR driver without its suffix");
     // The variable, both ways, wins over the rule.
     check(decide(mode_from("on"), "WiVRn", "Meta Quest 3 on WiVRn").on &&
               !decide(mode_from("off"), "SteamVR/OpenXR",
