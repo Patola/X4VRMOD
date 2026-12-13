@@ -20,6 +20,48 @@ v0.9.0–v0.9.5 stayed local; they were first published together with v0.9.6
 (2026-10-30). The three old `v0.<n>-name` tags were already public and stay
 on the remote beside their `take-NNN-name` twins.
 
+## v1.0.2 — 2026-12-13 — gamescope's window on GNOME, and head turns on a Reverb G2 through SteamVR
+
+The second update to 1.0. Packages call it `1.0.2`, which installs over 1.0.1 and every earlier
+release as an upgrade.
+
+Take the package named for your system: Arch (also on the AUR as
+[`x4vrmod`](https://aur.archlinux.org/packages/x4vrmod)), Ubuntu 24.04, Ubuntu 26.04, Debian 13 or
+Fedora, or the zip for anything else.
+
+* **gamescope's window on GNOME (issue #6).** One start in two, the game's window never appeared
+  on the desktop and the keyboard and mouse never reached X4, though the headset showed the game.
+  gamescope shows its window from one thread while another may already be drawing into it, and
+  GNOME closes the window's connection when the drawing comes first. The mod now holds
+  gamescope's first frame until the window is shown, at most 2 seconds, once a start. The
+  reporter had the window every time in about a dozen starts. KDE never had the problem.
+* **Head turns on a Reverb G2 through SteamVR (issue #3). Not yet tested on a G2.** SteamVR's
+  Windows Mixed Reality driver shows each of X4's pictures as it was rendered, without turning it
+  to where the head is when it's shown, as the other headsets' runtimes do. X4's frame rate
+  varies, so head turns skipped and hitched. With that driver only, the mod now turns each
+  picture itself, at every headset frame, to the head's pose for that frame. It costs about
+  0.6 ms of the graphics card's time a headset frame, and fast head turns can still show an
+  occasional repeated picture. So that a turned picture has image at its edges, X4's field of
+  view stays at 110 degrees there instead of narrowing to the headset. Played with the mod
+  forcing it on with a Steam Frame; no G2 has run it yet. Every other headset and runtime is left
+  as in 1.0.1: WiVRn, Monado, and SteamVR with a Steam Frame, a Quest through Steam Link, ALVR,
+  an Index or a Vive. `X4VR_SELF_REPROJECT=off`, in Advanced's extra variables, turns it off;
+  `on` forces it.
+* **Advanced's field of view and eye distance with a decimal comma.** Where the desktop writes
+  numbers with a comma (German, French, Russian, Brazilian Portuguese, Polish and more), setting
+  X4's field of view or the eye distance by hand in Advanced was refused, a field of view already
+  stored was read back as 1, and Advanced showed X4's 110 degrees instead of the field fitted to
+  the headset. Playing wasn't affected: the fitted field always reached X4. In every release
+  since 0.9.10.
+* **The tutorial.** At its start the instructor asks you to move the camera and look up and down;
+  turning your head doesn't count for it. The manual and the README now say to press the arrow
+  keys.
+* **For bug reports:** the log follows gamescope's desktop window (each new swapchain and what
+  ended the one before), and `X4VR_TEST_DECLARE_NUDGE` tests whether a runtime uses the pose
+  declared with each picture.
+
+**Known:** with DLSS on, X4 9.00 can crash while quitting, with or without the mod (X4's own).
+
 ## v1.0.1 — 2026-12-04 — SteamVR on Debian 13, and the fixes since 1.0
 
 The first update to 1.0. Packages call it `1.0.1`, which installs over 1.0.0 and every release
