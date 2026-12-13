@@ -459,10 +459,14 @@ package is built on the distribution it's for, because it links that distributio
 |---|---|---|
 | `test` | `archlinux:latest` | Nothing: `packaging/ci/run-tests.sh` |
 | `arch` | `archlinux:latest` | `.pkg.tar.zst`, from the real PKGBUILD |
-| `debian` | `ubuntu:24.04`, `debian:13` | `.deb`, one per distribution, through CPack |
-| `fedora` | `fedora:latest` | `.rpm`, through CPack |
+| `debian` | `ubuntu:24.04`, `ubuntu:26.04`, `debian:13` | `.deb`, one per distribution, through CPack |
+| `fedora` | `fedora:44`, `fedora:45` | `.rpm`, one per release, through CPack: a program built with Qt 6.N needs 6.N or later |
 | `zip` | `ubuntu:22.04` | The zip, on the oldest Qt 6 and an older glibc so it runs on the most systems |
 | `release` | runner | On a tag: a **draft** release with all of them, to read and publish by hand |
+
+Started by hand with a `ref` input (`gh workflow run build.yml --ref main -f ref=v1.0.2`), the
+workflow builds that tag's code with the current jobs and makes no release: how a package for a
+newly supported system is added to a release already out (Fedora 44's to 1.0.2, 2026-12-13).
 
 * **Each package is installed and started** in its own container
   (`packaging/ci/check-installed.sh`, `check-zip.sh`): everything is there, nothing is missing
