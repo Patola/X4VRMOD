@@ -93,6 +93,9 @@ one button. For the zip, unpack it and start the launcher from that folder.
 
 The flat game is untouched: start X4 as usual, or tick the launcher's Flatscreen box.
 
+**X4's tutorial:** when the instructor asks you to move the camera and look up and down, press the
+arrow keys. Turning your head moves the view, but the tutorial doesn't count it and waits.
+
 ## Settings
 
 The launcher's main window holds the eye resolution and the upscaler. **Advanced** holds the

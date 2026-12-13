@@ -787,7 +787,7 @@ static void test_help(const std::string &helpDir) {
         check(anchors.count(QString("row-") + id) > 0, std::string("the ") + id + " row has a section");
     for (const char *a : {"game", "flatpak", "overlays", "eye", "headsets", "upscaler", "gamemode", "language", "ipd", "play",
                           "flatscreen", "launch", "install", "uninstall", "more", "wivrn", "troubleshooting",
-                          "codec", "input", "report"})
+                          "codec", "input", "tutorial", "report"})
         check(anchors.count(a) > 0, std::string("help has a section on ") + a);
     check(html.contains("can't be undone"), "help says uninstall's settings can't be undone");
     for (const char *h : {"Quest 3", "Quest 3S", "Quest 2", "Valve Index", "Steam Frame", "HTC Vive"})
