@@ -505,13 +505,12 @@ static void fit_field(const std::string &home, const XrProbe &asked) {
     const FovChoice c = choose_fov(past, p.system, turned ? kReprojectMarginDeg : kFitMarginDeg);
     if (c.system.empty() || c.fov == kDefaultFov)
         return;
-    char v[32], w[32];
-    snprintf(v, sizeof v, "%.4f", c.fov);
-    snprintf(w, sizeof w, "%.2f", c.widest);
-    setenv("X4VR_FOV", v, 1);
-    setenv("X4VR_FOV_FITTED", w, 1);
-    fprintf(stderr, "x4vrmod: X4's field of view fitted to the %s: %.1f degrees (X4VR_FOV=%s)\n",
-            c.system.c_str(), fov_degrees(c.fov), v);
+    // With a dot whatever the locale: the layer reads them in X4's, which is C.
+    const std::string v = format_fixed(c.fov, 4), w = format_fixed(c.widest, 2);
+    setenv("X4VR_FOV", v.c_str(), 1);
+    setenv("X4VR_FOV_FITTED", w.c_str(), 1);
+    fprintf(stderr, "x4vrmod: X4's field of view fitted to the %s: %s degrees (X4VR_FOV=%s)\n",
+            c.system.c_str(), format_fixed(fov_degrees(c.fov), 1).c_str(), v.c_str());
 }
 
 int run_mod(const std::string &home, const std::string &game,

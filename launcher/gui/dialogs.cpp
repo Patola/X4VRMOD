@@ -442,7 +442,8 @@ AdvancedDialog::AdvancedDialog(const Profile &profile, QWidget *parent, const st
     });
     const std::string f = profile.get("fov");
     m_fovSet->setChecked(!f.empty());
-    m_fov->setValue(f.empty() ? m_fovAuto : atof(f.c_str()));
+    double stored = 0.0; // with a dot, whatever the locale: this window runs under the player's
+    m_fov->setValue(!f.empty() && parse_number(f, &stored) ? stored : m_fovAuto);
     fovDeg->setText(qtr("%1 degrees").arg(QString::number(fov_degrees(m_fov->value()), 'f', 1)));
     m_fov->setEnabled(!f.empty());
     connect(m_fovSet, &QCheckBox::toggled, this, [this](bool on) {

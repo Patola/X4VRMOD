@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -518,6 +519,38 @@ std::vector<std::string> json_strings(const std::string &t, const std::string &k
         out.push_back(v);
     }
     return out;
+}
+
+// std::from_chars and std::to_chars never look at the locale.
+bool parse_number(const char *first, const char *last, double *out, const char **stop) {
+    const char *p = first;
+    while (p < last && (*p == ' ' || *p == '\t'))
+        p++;
+    if (p < last && *p == '+')
+        p++;
+    double v = 0.0;
+    const auto r = std::from_chars(p, last, v);
+    if (r.ec != std::errc() || r.ptr == p)
+        return false;
+    *out = v;
+    if (stop)
+        *stop = r.ptr;
+    return true;
+}
+
+bool parse_number(const std::string &text, double *out, size_t *used) {
+    const char *stop = nullptr;
+    if (!parse_number(text.data(), text.data() + text.size(), out, &stop))
+        return false;
+    if (used)
+        *used = (size_t)(stop - text.data());
+    return true;
+}
+
+std::string format_fixed(double v, int decimals) {
+    char b[64];
+    const auto r = std::to_chars(b, b + sizeof b, v, std::chars_format::fixed, decimals);
+    return r.ec == std::errc() ? std::string(b, r.ptr) : std::string();
 }
 
 std::vector<Install> discover_gog(const std::string &home) {

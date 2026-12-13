@@ -41,6 +41,19 @@ for t in "$BUILD"/tests/x4vr_test_*; do
     run "${t##*/}" timeout 120 "$t"
 done
 
+# The launcher's window again, its numbers in a decimal-comma locale: Qt puts the C library in
+# the player's, where strtod and printf take a comma (2026-12-13; LC_ALL=C above hid it). Only
+# the numbers' category, so the window's language and the text its checks read stay the same.
+comma=$(locale -a 2>/dev/null | grep -m1 -E '^(de_DE|fr_FR|ru_RU|pt_BR|pl_PL)\.(UTF-8|utf8)$')
+if [ ! -x "$BUILD/tests/x4vr_test_launcher_gui" ]; then
+    :
+elif [ -n "$comma" ]; then
+    run "x4vr_test_launcher_gui ($comma)" env -u LC_ALL LANG=C LC_NUMERIC="$comma" \
+        timeout 120 "$BUILD/tests/x4vr_test_launcher_gui"
+else
+    echo "skip  the launcher's window under a decimal-comma locale: none installed (locale -a)"
+fi
+
 # The shader patches, run in the interpreter: no GPU.
 P="$BUILD/tests/x4vr_test_spirv_patch"
 if [ -f "$BUILD/tests/sample_camera_block.vert.spv" ]; then

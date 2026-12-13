@@ -68,8 +68,10 @@ bool session_memory(const std::string &text, SessionMemory *out) {
         size_t end = text.find('\n', at);
         if (end == std::string::npos)
             end = text.size();
-        // Each line is "[ seconds] module  message".
-        const double t = text[at] == '[' ? std::atof(text.c_str() + at + 1) : -1.0;
+        // Each line is "[ seconds] module  message", the seconds with a dot whatever the locale.
+        double t = -1.0;
+        if (text[at] == '[' && !parse_number(text.data() + at + 1, text.data() + end, &t))
+            t = -1.0;
         const std::string line = text.substr(at, end - at);
         at = end + 1;
         if (!eye && line.find("env: run =") != std::string::npos) {

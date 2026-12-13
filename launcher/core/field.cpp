@@ -20,6 +20,23 @@
 namespace x4vr::launcher {
 
 namespace {
+// The layer's `eye0 l=A r=B u=C d=D, eye1 l=... d=H` from `p`: eight numbers with a dot, read
+// whatever the locale (sscanf's %f takes a comma in the window, which runs under the player's).
+bool eight_angles(const char *p, const char *end, float *d) {
+    static const char *const keys[8] = {"eye0 l=",   " r=", " u=", " d=",
+                                        ", eye1 l=", " r=", " u=", " d="};
+    for (int i = 0; i < 8; i++) {
+        const size_t n = strlen(keys[i]);
+        if ((size_t)(end - p) < n || memcmp(p, keys[i], n) != 0)
+            return false;
+        double v = 0.0;
+        if (!parse_number(p + n, end, &v, &p))
+            return false;
+        d[i] = (float)v;
+    }
+    return true;
+}
+
 // What's between the line's first and last double quote.
 std::string quoted(const std::string &line, size_t from) {
     const size_t a = line.find('"', from);
@@ -44,10 +61,8 @@ bool session_field(const std::string &text, HeadsetField *out) {
             named = !h.system.empty();
         } else if (!seen && (k = line.find("layer   vr fov: runtime reports eye0 ")) !=
                                 std::string::npos) {
-            float *d = &h.deg[0][0];
-            seen = sscanf(line.c_str() + k, "layer   vr fov: runtime reports eye0 l=%f r=%f u=%f "
-                                            "d=%f, eye1 l=%f r=%f u=%f d=%f",
-                          d, d + 1, d + 2, d + 3, d + 4, d + 5, d + 6, d + 7) == 8;
+            const size_t from = k + strlen("layer   vr fov: runtime reports ");
+            seen = eight_angles(line.c_str() + from, line.c_str() + line.size(), &h.deg[0][0]);
         }
     }
     if (!named || !seen)

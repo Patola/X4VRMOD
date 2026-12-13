@@ -36,6 +36,16 @@ bool have_gamemode();
 // the few small files the launcher reads.
 std::vector<std::string> json_strings(const std::string &text, const std::string &key);
 
+// Numbers as the profile, the logs and the X4VR_* variables write them: with a dot, whatever
+// the locale. The launcher window runs under the player's (Qt puts the C library in it), where
+// strtod, atof, sscanf("%f") and printf("%f") take a comma in German, French, Russian,
+// Brazilian Portuguese and Polish. A number in [first, last) after any spaces and a '+';
+// *stop gets where it ended. False, with *out untouched, when there is none.
+bool parse_number(const char *first, const char *last, double *out, const char **stop = nullptr);
+bool parse_number(const std::string &text, double *out, size_t *used = nullptr);
+// `v` with `decimals` digits after a dot, as printf's "%.Nf" writes it in the C locale.
+std::string format_fixed(double v, int decimals);
+
 // A child process with a timeout, in its own process group so a timeout kills
 // everything it started. A broken VR runtime can hang or crash whatever loads
 // it, so probes never run in the caller's process.

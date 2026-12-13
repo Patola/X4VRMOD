@@ -195,12 +195,13 @@ std::vector<std::pair<std::string, std::string>> profile_env(const Profile &p) {
 
 std::string profile_set(Profile &p, const std::string &key, const std::string &value) {
     auto number = [&value](double lo, double hi) {
-        char *end = nullptr;
-        const double d = strtod(value.c_str(), &end);
-        return !value.empty() && end && !*end && d >= lo && d <= hi;
+        // With a dot, whatever the locale: the window runs under the player's.
+        double d = 0.0;
+        size_t used = 0;
+        return parse_number(value, &d, &used) && used == value.size() && d >= lo && d <= hi;
     };
     if (key == "eye") {
-        // Digits only: strtod would pass 3e3, and atoi would read it as 3.
+        // Digits only: the number check would pass 3e3, and atoi would read it as 3.
         if (!number(256, 16384) ||
             value.find_first_not_of("0123456789") != std::string::npos)
             return "error: eye is a size in pixels, like 2816";

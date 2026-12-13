@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1714,6 +1715,74 @@ static void test_field() {
           "...and the first of each, the session's start");
 }
 
+// The launcher window under the player's locale (2026-12-13): Qt puts the C library in it, and
+// there strtod, atof, sscanf("%f") and printf("%f") take a comma in German, French, Russian,
+// Brazilian Portuguese and Polish. The profile, the logs and the X4VR_* variables write numbers
+// with a dot whatever the locale, so the launcher reads and writes them that way. Skipped, and
+// said, where no such locale is installed.
+static void test_comma_locale() {
+    const char *tried[] = {"de_DE.UTF-8", "fr_FR.UTF-8", "ru_RU.UTF-8", "pt_BR.UTF-8",
+                           "pl_PL.UTF-8", "de_DE.utf8",  "fr_FR.utf8",  "ru_RU.utf8",
+                           "pt_BR.utf8",  "pl_PL.utf8"};
+    const char *got = nullptr;
+    for (const char *l : tried)
+        if (setlocale(LC_NUMERIC, l) && localeconv()->decimal_point[0] == ',') {
+            got = l;
+            break;
+        }
+    if (!got) {
+        setlocale(LC_NUMERIC, "C");
+        printf("skip   numbers under a decimal-comma locale: none is installed (locale -a)\n");
+        return;
+    }
+    const std::string in = std::string(" (") + got + ")";
+    // The control: this locale does stop strtod at the dot, so what follows can fail.
+    check(strtod("1.8", nullptr) != 1.8, "the C library here stops at the dot" + in);
+
+    Profile p;
+    check(profile_set(p, "fov", "1.8000").empty() && p.get("fov") == "1.8000",
+          "a field of view set by hand is taken" + in);
+    check(profile_set(p, "ipd", "0.0635").empty() && p.get("ipd") == "0.0635",
+          "an eye distance set by hand is taken" + in);
+    check(!profile_set(p, "fov", "1,8").empty() && p.get("fov") == "1.8000",
+          "...and the profile's numbers stay the dot's: 1,8 is refused" + in);
+    check(!profile_set(p, "eye", "3e3").empty(), "eye 3e3 is still refused" + in);
+
+    // ShotBotv13's G2, as the layer wrote it (report 20261209-220703).
+    HeadsetField h;
+    check(session_field(field_log("SteamVR/OpenXR : Windows Mixed Reality (holographic)",
+                                  "eye0 l=-52.67 r=41.47 u=46.32 d=-46.28, eye1 l=-41.47 "
+                                  "r=52.67 u=46.32 d=-46.28"),
+                        &h) &&
+              h.deg[0][0] == -52.67f && h.deg[0][1] == 41.47f && h.deg[1][3] == -46.28f,
+          "a headset's field is read from its log" + in);
+
+    // A sample 0.2 s before head-look arms is the start menu's: read to the second, both
+    // would be 100 and it would be lost.
+    const std::string mem =
+        "[     0.500] inject  env: run = X4VR_TAKE=1 X4VR_H=3200 X4VR_W=6400 "
+        "X4VR_UPSCALE=none X4VR_VR=1 ./launch/x4vr-launch.sh\n"
+        "[   100.400] layer   vram (periodic): the card's 8192 MB \xe2\x80\x94 X4 uses 4000, its "
+        "budget 6000, so 2000 free for it; at most 1 used, at least 1 free\n"
+        "[   100.600] inject  headlook write: ARMED at frame 1\n";
+    SessionMemory m;
+    check(session_memory(mem, &m) && m.menu_free == 2000,
+          "a log's times keep their fractions" + in);
+
+    // X4VR_NUMBER_HELPERS_BEGIN (the helpers this fix added; cut for the old code's control)
+    double d = 0.0;
+    size_t used = 0;
+    check(parse_number("  7905.680]", &d, &used) && d == 7905.68 && used == 10,
+          "parse_number reads a dot, after spaces, and says where it stopped" + in);
+    check(parse_number("+1.5", &d) && d == 1.5 && !parse_number("", &d) && !parse_number("x", &d),
+          "...a '+' too, and nothing from nothing" + in);
+    check(format_fixed(1.4313, 4) == "1.4313" && format_fixed(52.666, 2) == "52.67" &&
+              format_fixed(110.0, 1) == "110.0",
+          "format_fixed writes a dot, as X4VR_FOV must have it" + in);
+    // X4VR_NUMBER_HELPERS_END
+    setlocale(LC_NUMERIC, "C");
+}
+
 int main() {
     char tmpl[] = "/tmp/x4vrmod-test-XXXXXX";
     if (!mkdtemp(tmpl)) {
@@ -1744,6 +1813,7 @@ int main() {
     test_offered();
     test_memory();
     test_field();
+    test_comma_locale();
     test_menu_entry();
     test_scrub();
     test_log_excerpt();
