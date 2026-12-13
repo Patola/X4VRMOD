@@ -26,8 +26,10 @@ The second update to 1.0. Packages call it `1.0.2`, which installs over 1.0.1 an
 release as an upgrade.
 
 Take the package named for your system: Arch (also on the AUR as
-[`x4vrmod`](https://aur.archlinux.org/packages/x4vrmod)), Ubuntu 24.04, Ubuntu 26.04, Debian 13 or
-Fedora, or the zip for anything else.
+[`x4vrmod`](https://aur.archlinux.org/packages/x4vrmod)), Ubuntu 24.04, Ubuntu 26.04, Debian 13,
+Fedora 45 (`fedora`) or Fedora 44 (`fedora-44`, added after the release), or the zip for anything
+else. `VERSION_ID` in `/etc/os-release` says which Fedora, Bazzite's and the other Atomic images'
+too: Fedora 45's package needs Qt 6.12, which 44 doesn't have.
 
 * **gamescope's window on GNOME (issue #6).** One start in two, the game's window never appeared
   on the desktop and the keyboard and mouse never reached X4, though the headset showed the game.
